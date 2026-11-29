@@ -266,6 +266,7 @@ app.get('/health', async (_req, res) => {
     const readyState = mongoose.connection.readyState;
     let dbStatus;
     let dbDegraded = false;
+    let overallStatus = 'ok';
     
     switch (mongoose.connection.readyState) {
       case 0:
