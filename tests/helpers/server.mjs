@@ -105,8 +105,8 @@ export async function startServer({ port, databaseUrl, disableRateLimit = false 
  */
 export async function findAvailablePort(startPort = 5000, maxAttempts = 100) {
   for (let port = startPort; port < startPort + maxAttempts; port++) {
-    const available = await tcpUp('127.0.0.1', port, 100);
-    if (available) return port;
+    const inUse = await tcpUp('127.0.0.1', port, 100);
+    if (!inUse) return port;
   }
   throw new Error(`No available port found in range ${startPort}-${startPort + maxAttempts}`);
 }

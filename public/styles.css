@@ -307,7 +307,8 @@ p {
   box-shadow:0 18px 38px rgba(51,36,29,.14);
 }
 .photo {
-  height:470px;
+  aspect-ratio: 4/5;
+  width: 100%;
   border-radius:18px;
   background-size:cover;
   background-position:center;
@@ -384,9 +385,11 @@ p {
   border-radius:12px;
   border:1px solid rgba(23,34,29,.1);
   background:var(--sand);
+  aspect-ratio: 4/5;
 }
 .product-card .art {
-  height:320px;
+  height: auto;
+  width: 100%;
 }
 .art:before {
   content:"";
@@ -484,7 +487,8 @@ p {
   align-items:center;
 }
 .reading-image {
-  height:560px;
+  aspect-ratio: 4/3;
+  width: 100%;
   border-radius:12px;
   background:url('/assets/img/journal-1.jpg') center/cover;
 }
@@ -541,7 +545,8 @@ p {
   border-top:1px solid rgba(241,234,220,.22);
 }
 .ritual-image {
-  min-height:clamp(380px,48vw,520px);
+  aspect-ratio: 4/3;
+  width: 100%;
   background:url('/assets/img/hero-bg.jpg') center/cover;
   border-radius:32px;
 }
@@ -553,7 +558,8 @@ p {
   background:var(--deep);
 }
 .about-image {
-  height:600px;
+  aspect-ratio: 4/3;
+  width: 100%;
   border-radius:12px;
   background:url('/assets/img/about.webp') center/cover;
 }
@@ -575,7 +581,8 @@ p {
   background:rgba(16,38,31,.3);
 }
 .journal-img {
-  height:390px;
+  aspect-ratio: 16/9;
+  width: 100%;
   border-radius:10px;
   background-size:cover;
   background-position:center;
@@ -806,17 +813,17 @@ footer a {
   .logo {
     font-size:22px;
   }
-  /* Narrow phones: tighten the icon row so logo + actions always fit. */
+  /* Narrow phones: ensure 44px minimum touch targets for header icons. */
   .header-actions {
     gap:7px;
   }
   .icon {
-    width:34px;
-    height:34px;
+    width:44px;
+    height:44px;
   }
   .icon-glyph {
-    width:18px;
-    height:18px;
+    width:22px;
+    height:22px;
   }
   /* Display type must be able to break, or a long word ("connection.") sets a
      min-content width wider than the viewport and forces horizontal scroll. */
@@ -840,7 +847,8 @@ footer a {
     gap:45px;
   }
   .photo,.journal-img,.reading-image,.about-image {
-    height:420px;
+    height: auto;
+    width: 100%;
   }
   .newsletter-form {
     display:flex;
@@ -1132,8 +1140,8 @@ footer {
 }
 
 .filter-drawer__close {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--line);
   border-radius: 50%;
   background: transparent;
@@ -1157,8 +1165,8 @@ footer {
 }
 
 .filter-drawer__close .icon-glyph {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   flex: none;
 }
 

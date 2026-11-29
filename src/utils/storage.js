@@ -942,6 +942,15 @@ const adapters = {
 
 let activeAdapter = localAdapter;
 
+/**
+ * Register a custom storage adapter (primarily for testing).
+ * @param {string} name - The adapter name
+ * @param {Object} adapter - The adapter implementation
+ */
+export function registerStorageAdapter(name, adapter) {
+  adapters[name] = adapter;
+}
+
 export function setStorageAdapter(name) {
   const adapter = adapters[name];
   if (!adapter) throw ApiError.internal(`Unknown storage adapter: ${name}`);

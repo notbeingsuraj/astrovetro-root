@@ -96,6 +96,7 @@
   --measure-h1:20ch;     /* display type breaks before it hits the edge */
   --header-h:78px;
   --control-h:48px;      /* every input, select and button shares this */
+  --touch-target:44px;   /* minimum touch target per WCAG */
 }
 
 /* Astro Vetro — shared page styles (dark gradient identity preserved) */
@@ -162,9 +163,12 @@
 
 /* ── Buttons / chips / badges ─────────────────────────────────── */
 .btn-sm {
-  min-height: 38px;
+  min-height: var(--touch-target);
   padding: 0 18px;
   font-size: 10px;
+}
+.btn {
+  min-height: var(--control-h);
 }
 .btn-block {
   width: 100%;
@@ -1369,6 +1373,20 @@ footer a { color:var(--text-muted); font-size:var(--text-small); }
   select { width:100%; }
   .form-grid { grid-template-columns:1fr; }
   .section-title .section-note { max-width:none; }
+  /* All grids stack to 1 column on mobile */
+  .products-grid,
+  .journal-grid,
+  .intention-grid,
+  .service-grid,
+  .shape-grid,
+  .ritual-list,
+  .expect-grid,
+  .voices-grid,
+  .reading-list,
+  .featured-head,
+  .card-meta {
+    grid-template-columns: 1fr !important;
+  }
 }
 
 /* Toolbar inside a page hero sits under the lede with scale spacing. */
