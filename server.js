@@ -295,6 +295,33 @@ app.get('/health', async (_req, res) => {
       });
     }
     
+    // Check storage health (non-blocking)
+    let storageHealth = { provider: 'unknown', configured: false, available: false };
+    try {
+      const { checkStorageHealth } = await import('./src/utils/storage.js');
+      storageHealth = await checkStorageHealth();
+    } catch (err) {
+      storageHealth = { 
+        provider: 'unknown', 
+        configured: false, 
+        available: false,
+        error: err.message 
+      };
+    }
+    
+    // Trigger background reconnection if database is disconnected
+    // This ensures health checks can trigger background recovery
+    if (readyState === 0 && !isShuttingDown) {
+      // Fire-and-forget reconnection attempt
+      const { isShuttingDown: checkShuttingDown } = await import('./src/db/connect.js');
+      if (!checkShuttingDown) {
+        const { connectDB } = await import('./src/db/connect.js');
+        setImmediate(() => {
+          connectDB().catch(() => {}); // Fire and forget
+        });
+      }
+    }
+    
     if (readyState === 2 || readyState === 3) {
       overallStatus = 'degraded';
     } else if (readyState === 0 && env.databaseConfigured) {
