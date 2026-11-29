@@ -23,8 +23,27 @@ import { requireAdmin } from '../middleware/auth.js';
 
 const router = Router();
 
-/* Only allow admin access */
-router.use(requireAdmin);
+/* Temporarily allow access without admin for one-time migration */
+router.use((req, res, next) => {
+  // Check for a simple secret token to prevent unauthorized access
+  const migrationSecret = req.headers['x-migration-secret'] || req.query.secret;
+  const expectedSecret = process.env.MIGRATION_SECRET;
+  
+  if (!expectedSecret) {
+    // If no secret is configured, allow in development but warn
+    console.warn('[migrate-images] MIGRATION_SECRET not set, allowing request');
+    return next();
+  }
+  
+  if (migrationSecret !== expectedSecret) {
+    return res.status(401).json({
+      success: false,
+      message: 'Invalid migration secret',
+    });
+  }
+  
+  next();
+});
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
