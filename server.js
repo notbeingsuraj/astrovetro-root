@@ -422,6 +422,22 @@ app.get('/collections/:slug', (req, res) =>
 app.get('/admin', sendPage('admin.html'));
 app.get('/admin/', sendPage('admin.html'));
 
+/* SVG files are served directly from the local filesystem (static assets like favicon.svg) */
+app.get('/assets/img/:path(*)', (req, res, next) => {
+  const ext = path.extname(req.params.path).toLowerCase();
+  if (ext === '.svg') {
+    // Serve SVG files directly from the local filesystem
+    const filePath = path.join(PUBLIC_DIR, 'assets', 'img', req.params.path);
+    return res.sendFile(filePath, { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=31536000, immutable' } }, (err) => {
+      if (err) {
+        // If file not found locally, fall through to storage adapter
+        next();
+      }
+    });
+  }
+  next();
+});
+
 /* Image delivery from configured storage (local, S3, B2) */
 app.get('/assets/img/:path(*)', async (req, res) => {
   try {
