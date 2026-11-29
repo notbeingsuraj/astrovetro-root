@@ -256,13 +256,16 @@ if (apiDisabled) {
 }
 
 /* Health check endpoint — for load balancers, orchestrators, and monitoring.
-   Returns 200 if the server is running, with database and storage status if connected. */
+   Returns 200 if the server is running, with database and storage status.
+   Does NOT block on database connection — reports actual current state. */
 app.get('/health', async (_req, res) => {
   try {
-    // Wait for the database initialization promise to settle
-    await dbReady();
+    // Report actual database state WITHOUT waiting for connection
+    // This prevents health checks from blocking on connection attempts
     const readyState = mongoose.connection.readyState;
     let dbStatus;
+    let dbDegraded = false;
+    
     switch (mongoose.connection.readyState) {
       case 0:
         dbStatus = 'disconnected';
@@ -272,33 +275,54 @@ app.get('/health', async (_req, res) => {
         break;
       case 2:
         dbStatus = 'connecting';
+        dbDegraded = true;
         break;
       case 3:
         dbStatus = 'disconnecting';
+        dbDegraded = true;
         break;
       default:
         dbStatus = 'unknown';
+        dbDegraded = true;
     }
     
-    // Check storage health
-    const storageHealth = await checkStorageHealth();
+    // Check storage health (non-blocking)
+    let storageHealth = { provider: 'unknown', configured: false, available: false };
+    try {
+      storageHealth = await checkStorageHealth();
+    } catch (err) {
+      storageHealth = { 
+        provider: 'unknown', 
+        configured: false, 
+        available: false,
+        error: err.message 
+      };
+    }
+    
+    // Determine overall health status
+    // OK: database connected, storage available
+    // Degraded: database connecting/disconnecting, or storage issues
+    // Error: database disconnected when it should be connected
+    let overallStatus = 'ok';
+    if (dbDegraded) {
+      overallStatus = 'degraded';
+    } else if (dbStatus === 'disconnected' && env.databaseConfigured) {
+      overallStatus = 'error';
+    }
     
     const checks = {
-      status: 'ok',
+      status: overallStatus,
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
       database: {
         status: dbStatus,
         name: mongoose.connection.name || 'unknown',
         host: mongoose.connection.host || 'unknown',
+        readyState: mongoose.connection.readyState,
+        instanceId: process.env.VERCEL_INVOCATION_ID || process.env.AWS_LAMBDA_FUNCTION_NAME || `local-${process.pid}`,
       },
-      storage: {
-        provider: storageHealth.provider,
-        configured: storageHealth.configured,
-        available: storageHealth.available,
-      },
+      storage: storageHealth,
       environment: env.nodeEnv,
-      mongooseReadyState: mongoose.connection.readyState,
     };
     res.json(checks);
   } catch (err) {
@@ -313,8 +337,6 @@ app.get('/health', async (_req, res) => {
         host: mongoose.connection.host || 'unknown',
       },
       storage: { provider: 'unknown', configured: false, available: false },
-      environment: env.nodeEnv,
-      mongooseReadyState: mongoose.connection.readyState,
       error: 'Health check failed',
     });
   }

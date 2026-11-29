@@ -37,6 +37,7 @@ import { env } from '../config/env.js';
 let connectionPromise = null;
 let connectionAttempt = 0;
 let isShuttingDown = false;
+let connectionLock = Promise.resolve(); // Mutex for connection attempts
 
 /* Connection state derived from mongoose, not a separate flag.
    This eliminates the race between readyState and a separate flag. */
@@ -93,10 +94,27 @@ function backoffWithJitter(baseMs, maxMs, attempt) {
   return Math.floor(expDelay + jitter);
 }
 
+/* Acquire connection lock to prevent concurrent connection attempts.
+   Returns a release function that must be called when done. */
+async function acquireConnectionLock() {
+  let resolveLock;
+  const lockPromise = new Promise((resolve) => { resolveLock = resolve; });
+  
+  // Chain onto the existing lock chain
+  const prevLock = connectionLock;
+  connectionLock = lockPromise;
+  
+  await prevLock;
+  
+  return () => {
+    resolveLock();
+  };
+}
+
 /* Internal connection attempt with backoff.
    Returns a promise that resolves when connected (ping succeeds) or rejects
    with a descriptive error. Does NOT cache rejection — callers must retry. */
-async function attemptConnection(attempt) {
+async function attemptConnection(attemptNumber) {
   if (!env.databaseConfigured) {
     throw new Error('DATABASE_URL not configured');
   }
@@ -109,18 +127,21 @@ async function attemptConnection(attempt) {
   } catch (_) { /* ignore */ }
 
   const connectionOptions = {
-    serverSelectionTimeoutMS: 5000,
-    maxPoolSize: 5,
-    minPoolSize: 0,
-    maxIdleTimeMS: 30000,
-    connectTimeoutMS: 10000,
-    socketTimeoutMS: 45000,
+    serverSelectionTimeoutMS: 8000, // Increased for cold starts
+    maxPoolSize: 10, // Increased for concurrent serverless invocations
+    minPoolSize: 1, // Maintain at least 1 connection in pool
+    maxIdleTimeMS: 60000,
+    connectTimeoutMS: 15000,
+    socketTimeoutMS: 60000,
+    heartbeatFrequencyMS: 10000,
+    retryWrites: true,
+    retryReads: true,
   };
 
   const start = Date.now();
 
   logStructured('info', 'db_connection_attempt_start', {
-    attempt,
+    attempt: attemptNumber,
     host: sanitizedHost,
   });
 
@@ -129,7 +150,7 @@ async function attemptConnection(attempt) {
 
   const duration = Date.now() - start;
   logStructured('info', 'db_connected', {
-    attempt,
+    attempt: attemptNumber,
     database: mongoose.connection.name,
     durationMs: duration,
     readyState: mongoose.connection.readyState,
@@ -142,7 +163,7 @@ async function attemptConnection(attempt) {
 async function connectDB() {
   if (!env.databaseConfigured) {
     logStructured('info', 'db_not_configured', {
-      message: 'DATABASE_URL not set - staying on the static catalogue (no database)',
+      message: 'DATABASE_URL not configured - staying on the static catalogue (no database)',
     });
     return false;
   }
@@ -315,6 +336,10 @@ function setupConnectionEventListeners() {
 
   conn.on('disconnected', () => {
     logStructured('warn', 'mongoose_disconnected', { readyState: conn.readyState });
+    // Only clear connection promise if we're not in a retry loop
+    if (connectionPromise && !isReady()) {
+      // Don't clear promise if we're in the middle of a retry
+    }
   });
 
   conn.on('error', (err) => {
