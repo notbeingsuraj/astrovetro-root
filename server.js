@@ -287,7 +287,11 @@ app.get('/health', async (_req, res) => {
       status: 'ok',
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
-      database: dbStatus,
+      database: {
+        status: dbStatus,
+        name: mongoose.connection.name || 'unknown',
+        host: mongoose.connection.host || 'unknown',
+      },
       storage: {
         provider: storageHealth.provider,
         configured: storageHealth.configured,
@@ -303,7 +307,11 @@ app.get('/health', async (_req, res) => {
       status: 'error',
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
-      database: 'unknown',
+      database: {
+        status: 'unknown',
+        name: mongoose.connection.name || 'unknown',
+        host: mongoose.connection.host || 'unknown',
+      },
       storage: { provider: 'unknown', configured: false, available: false },
       environment: env.nodeEnv,
       mongooseReadyState: mongoose.connection.readyState,

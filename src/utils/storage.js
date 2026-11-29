@@ -561,12 +561,19 @@ function normalizeS3Error(err, context = '') {
    Throws on invalid/missing configuration. */
 function validateB2Config() {
   const required = ['B2_BUCKET_NAME', 'B2_KEY_ID', 'B2_APPLICATION_KEY', 'B2_ENDPOINT', 'B2_REGION'];
-  const missing = required.filter((v) => !process.env[v]);
+  
+  // Trim all values first to catch whitespace issues (e.g., leading space in bucket name)
+  const trimmed = {};
+  for (const key of required) {
+    trimmed[key] = process.env[key]?.trim();
+  }
+  
+  const missing = required.filter((v) => !trimmed[v]);
   if (missing.length) {
     throw ApiError.internal(`B2 adapter requires environment variables: ${missing.join(', ')}`);
   }
-
-  const endpoint = process.env.B2_ENDPOINT;
+  
+  const endpoint = trimmed.B2_ENDPOINT;
   try {
     const url = new URL(endpoint);
     if (url.protocol !== 'https:') {
@@ -576,12 +583,30 @@ function validateB2Config() {
     throw ApiError.internal('B2_ENDPOINT must be a valid HTTPS URL');
   }
 
+  // Validate region against known B2 regions
+  const knownRegions = ['us-west-004', 'us-east-005', 'eu-central-003'];
+  if (!knownRegions.includes(trimmed.B2_REGION)) {
+    throw ApiError.internal(`B2_REGION must be one of: ${knownRegions.join(', ')}. Got: ${trimmed.B2_REGION}`);
+  }
+
+  // Verify endpoint region matches B2_REGION
+  try {
+    const url = new URL(trimmed.B2_ENDPOINT);
+    const endpointRegion = url.hostname.split('.')[1]; // s3.us-west-004.backblazeb2.com → us-west-004
+    if (endpointRegion && endpointRegion !== trimmed.B2_REGION) {
+      throw ApiError.internal(`B2_ENDPOINT region (${endpointRegion}) does not match B2_REGION (${trimmed.B2_REGION})`);
+    }
+  } catch {
+    // URL parsing already validated above; this is a safeguard
+    throw ApiError.internal('B2_ENDPOINT must be a valid HTTPS URL');
+  }
+
   return {
-    endpoint,
-    region: process.env.B2_REGION,
-    accessKeyId: process.env.B2_KEY_ID,
-    secretAccessKey: process.env.B2_APPLICATION_KEY,
-    bucket: process.env.B2_BUCKET_NAME,
+    endpoint: trimmed.B2_ENDPOINT,
+    region: trimmed.B2_REGION,
+    accessKeyId: trimmed.B2_KEY_ID,
+    secretAccessKey: trimmed.B2_APPLICATION_KEY,
+    bucket: trimmed.B2_BUCKET_NAME,
   };
 }
 

@@ -4,7 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AstroVetro</title>
-<style>
+  <script>
+  /* MOBILE ROUTING: On mobile (≤560px), route directly to shop page.
+     This runs before first paint to avoid any layout shift. */
+  (function () {
+    var isMobile = window.matchMedia('(max-width: 560px)').matches;
+    if (isMobile) {
+      var target = '/shop.html';
+      var search = window.location.search;
+      var hash = window.location.hash;
+      if (search || hash) {
+        target += search + hash;
+      }
+      window.location.replace(target);
+      return;
+    }
+  })();
+  </script>
+  <style>
 :root {
   --cream:#f1eadc;
   --deep:#10261f;

@@ -36,7 +36,9 @@
    Shown only when all three hold: JS is on, storage is readable, and the
    viewport is wide enough to have two halves. Anything else keeps the
    "skip" default already on <html>, which is also what a visitor without
-   JS sees. */
+   JS sees.
+
+   MOBILE ROUTING: On mobile (≤560px), route directly to shop page. */
 (function () {
   var KEY = 'av_intro_seen';
   var el = document.documentElement;
@@ -46,6 +48,24 @@
        cannot record the choice, so we must not show the door every visit. */
     seen = !!window.localStorage && localStorage.getItem(KEY) === '1';
   } catch (e) { seen = true; }
+
+  /* MOBILE ROUTING: On mobile (≤560px), route directly to shop page.
+     This runs before first paint to avoid any layout shift. */
+  var isMobile = window.matchMedia('(max-width: 560px)').matches;
+  if (isMobile) {
+    /* Mobile: route directly to shop page */
+    var target = '/shop.html';
+    /* Preserve any existing query params for deep linking */
+    var search = window.location.search;
+    var hash = window.location.hash;
+    if (search || hash) {
+      target += search + hash;
+    }
+    /* Replace current entry so back button doesn't return to landing page */
+    window.location.replace(target);
+    return;
+  }
+
   var wide = window.matchMedia('(min-width:700px)').matches;
   if (!seen && wide) el.setAttribute('data-intro', 'show');
 })();

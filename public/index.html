@@ -36,6 +36,24 @@
 <meta name="twitter:title" content="Astrovetro — Crystals &amp; Rituals">
 <meta name="twitter:description" content="Astrovetro — crystals, jewellery, tarot and ritual objects. Choose Crystals or Rituals to begin.">
 <meta name="twitter:image" content="/assets/img/og-card.svg">
+
+  <script>
+  /* MOBILE ROUTING: On mobile (≤560px), route directly to shop page.
+     This runs before first paint to avoid any layout shift. */
+  (function () {
+    var isMobile = window.matchMedia('(max-width: 560px)').matches;
+    if (isMobile) {
+      var target = '/shop.html';
+      var search = window.location.search;
+      var hash = window.location.hash;
+      if (search || hash) {
+        target += search + hash;
+      }
+      window.location.replace(target);
+      return;
+    }
+  })();
+  </script>
 </head>
 
 <!-- The gateway. This document is the whole entry experience: the brand and
