@@ -184,28 +184,43 @@ async function verifyFile(client, bucket, fileInfo) {
 
 /* POST /api/migrate-images - Run image migration */
 router.post('/', asyncHandler(async (req, res) => {
-  const { dryRun = false, verify = false } = req.body;
+  const { dryRun = false, verify = false, folder = null, batchSize = 50, startIndex = 0 } = req.body;
   
   const config = getB2Config();
   const client = createB2Client(config);
   
-  console.log(`[migrate-images] Starting migration: dryRun=${dryRun}, verify=${verify}`);
+  console.log(`[migrate-images] Starting migration: dryRun=${dryRun}, verify=${verify}, folder=${folder}, batchSize=${batchSize}, startIndex=${startIndex}`);
   console.log(`[migrate-images] Bucket: ${config.bucket}, Region: ${config.region}`);
   
   // Find all local image files
-  const allFiles = findImageFiles(IMG_ROOT);
-  console.log(`[migrate-images] Found ${allFiles.length} image files`);
+  let allFiles = findImageFiles(IMG_ROOT);
+  
+  // Filter by folder if specified
+  if (folder) {
+    allFiles = allFiles.filter(f => f.relativePath.startsWith(folder + '/') || f.relativePath === folder);
+  }
+  
+  console.log(`[migrate-images] Found ${allFiles.length} image files${folder ? ` in ${folder}` : ''}`);
+  
+  // Apply batch limits
+  const endIndex = Math.min(startIndex + batchSize, allFiles.length);
+  const batchFiles = allFiles.slice(startIndex, endIndex);
   
   const results = {
     uploaded: [],
     failed: [],
     verified: [],
     verificationFailed: [],
+    totalFiles: allFiles.length,
+    batchStart: startIndex,
+    batchEnd: endIndex,
+    hasMore: endIndex < allFiles.length,
   };
   
   // Upload files
-  for (let i = 0; i < allFiles.length; i++) {
-    const file = allFiles[i];
+  for (let i = 0; i < batchFiles.length; i++) {
+    const file = batchFiles[i];
+    const globalIndex = startIndex + i;
     
     if (dryRun) {
       results.uploaded.push({
@@ -221,8 +236,8 @@ router.post('/', asyncHandler(async (req, res) => {
       const result = await uploadFile(client, config.bucket, file);
       results.uploaded.push(result);
       
-      if ((i + 1) % 10 === 0) {
-        console.log(`[migrate-images] Progress: ${i + 1}/${allFiles.length}`);
+      if ((globalIndex + 1) % 10 === 0) {
+        console.log(`[migrate-images] Progress: ${globalIndex + 1}/${allFiles.length}`);
       }
     } catch (err) {
       console.error(`[migrate-images] Failed to upload ${file.relativePath}:`, err.message);
@@ -234,8 +249,8 @@ router.post('/', asyncHandler(async (req, res) => {
   if (verify && !dryRun) {
     console.log('[migrate-images] Starting verification...');
     
-    for (let i = 0; i < allFiles.length; i++) {
-      const file = allFiles[i];
+    for (let i = 0; i < batchFiles.length; i++) {
+      const file = batchFiles[i];
       
       try {
         const result = await verifyFile(client, config.bucket, file);
@@ -250,29 +265,30 @@ router.post('/', asyncHandler(async (req, res) => {
     }
   }
   
-  console.log('[migrate-images] Migration complete');
+  console.log('[migrate-images] Batch complete');
   console.log(`[migrate-images] Uploaded: ${results.uploaded.length}, Failed: ${results.failed.length}`);
   if (verify) {
     console.log(`[migrate-images] Verified: ${results.verified.length}, Verification Failed: ${results.verificationFailed.length}`);
   }
   
-  // Save manifest to a file in the project (for debugging)
   const manifest = {
     timestamp: new Date().toISOString(),
     bucket: config.bucket,
     region: config.region,
     dryRun,
     verify,
+    folder,
+    batchSize,
+    startIndex,
     totalFiles: allFiles.length,
     uploaded: results.uploaded.length,
     failed: results.failed.length,
     verified: results.verified.length,
     verificationFailed: results.verificationFailed.length,
+    hasMore: results.hasMore,
+    nextStartIndex: endIndex,
     results,
   };
-  
-  // Note: In Vercel serverless, we can't write to the filesystem persistently
-  // But we can return the manifest in the response
   
   return res.json({
     success: true,
