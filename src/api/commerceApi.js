@@ -39,6 +39,7 @@ import checkoutRoutes from '../routes/checkout.js';
 import adminRoutes from '../routes/admin.js';
 import migrateImagesRouter from '../api/migrate-images.js';
 import uploadWhatsAppImagesRouter from '../api/upload-whatsapp-images.js';
+import importWhatsAppProductsRouter from '../api/import-whatsapp-products.js';
 import * as accountCtrl from '../controllers/accountController.js';
 import { requireAuth } from '../middleware/auth.js';
 import { writeLimiter } from '../middleware/validate.js';
@@ -220,6 +221,7 @@ router.use('/checkout', checkoutRoutes);
 /* One-time B2 migration endpoint (protected by MIGRATION_SECRET) */
 router.use('/migrate-images', migrateImagesRouter);
 router.use('/upload-whatsapp-images', uploadWhatsAppImagesRouter);
+router.use('/import-whatsapp-products', importWhatsAppProductsRouter);
 router.use('/admin', adminRoutes);
 
 /* ── Fallbacks ─────────────────────────────────────────────────────────────
