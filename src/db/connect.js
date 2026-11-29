@@ -375,4 +375,5 @@ export {
   disconnectDB,
   getDbStatus,
   setShuttingDown,
+  isShuttingDown,
 };
