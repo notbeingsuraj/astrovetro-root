@@ -127,7 +127,7 @@ router.post('/', asyncHandler(async (req, res) => {
   const imageMapping = await buildImageMappingFromB2();
   
   console.log(`[import-whatsapp-products] Loaded ${manifest.products.length} products from manifest`);
-  console.log(`[import-whatsapp-products] Loaded ${imagesManifest.mapping.length} image mappings`);
+  console.log(`[import-whatsapp-products] Built image mapping with ${Object.keys(imageMapping).length} images`);
   
   const results = {
     total: manifest.products.length,
