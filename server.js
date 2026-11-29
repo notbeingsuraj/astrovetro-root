@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { createProxyMiddleware } from 'http-proxy-middleware';
-import { connectDB, isConnected, disconnectDB, dbReady, ensureConnected } from './src/db/connect.js';
+import { connectDB, isConnected, disconnectDB, dbReady, ensureConnected, isShuttingDown } from './src/db/connect.js';
 import { seedIfEmpty } from './src/db/seed.js';
 import { setStorageAdapter, getAvailableAdapters, getStorageAdapter, checkStorageHealth } from './src/utils/storage.js';
 import { initializeRateLimiters } from './src/middleware/rateLimitStore.js';
@@ -285,20 +285,9 @@ app.get('/health', async (_req, res) => {
         dbStatus = 'unknown';
     }
     
-    // Trigger background reconnection if database is disconnected
-    // This ensures health checks can trigger background recovery
-    if (readyState === 0 && !isShuttingDown) {
-      // Fire-and-forget reconnection attempt
-      const { connectDB } = await import('./src/db/connect.js');
-      setImmediate(() => {
-        connectDB().catch(() => {}); // Fire and forget
-      });
-    }
-    
     // Check storage health (non-blocking)
     let storageHealth = { provider: 'unknown', configured: false, available: false };
     try {
-      const { checkStorageHealth } = await import('./src/utils/storage.js');
       storageHealth = await checkStorageHealth();
     } catch (err) {
       storageHealth = { 
@@ -313,13 +302,10 @@ app.get('/health', async (_req, res) => {
     // This ensures health checks can trigger background recovery
     if (readyState === 0 && !isShuttingDown) {
       // Fire-and-forget reconnection attempt
-      const { isShuttingDown: checkShuttingDown } = await import('./src/db/connect.js');
-      if (!checkShuttingDown) {
-        const { connectDB } = await import('./src/db/connect.js');
-        setImmediate(() => {
-          connectDB().catch(() => {}); // Fire and forget
-        });
-      }
+      const { connectDB } = await import('./src/db/connect.js');
+      setImmediate(() => {
+        connectDB().catch(() => {}); // Fire and forget
+      });
     }
     
     if (readyState === 2 || readyState === 3) {
