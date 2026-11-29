@@ -256,17 +256,15 @@ if (apiDisabled) {
 }
 
 /* Health check endpoint — for load balancers, orchestrators, and monitoring.
-   Returns 200 if the server is running, with database and storage status.
+   Returns 200 if the server process is alive, with database and storage status.
    Does NOT block on database connection — reports actual current state.
-   Triggers background reconnection if database is disconnected. */
+   Does NOT trigger reconnections — the disconnected event handler manages recovery. */
 app.get('/health', async (_req, res) => {
   try {
     // Report actual database state WITHOUT waiting for connection
     // This prevents health checks from blocking on connection attempts
     const readyState = mongoose.connection.readyState;
     let dbStatus;
-    let dbDegraded = false;
-    let overallStatus = 'ok';
     
     switch (mongoose.connection.readyState) {
       case 0:
@@ -298,21 +296,17 @@ app.get('/health', async (_req, res) => {
       };
     }
     
-    // Trigger background reconnection if database is disconnected
-    // This ensures health checks can trigger background recovery
-    if (readyState === 0 && !isShuttingDown) {
-      // Fire-and-forget reconnection attempt
-      const { connectDB } = await import('./src/db/connect.js');
-      setImmediate(() => {
-        connectDB().catch(() => {}); // Fire and forget
-      });
-    }
-    
+    // Determine overall status:
+    // - 'ok': process healthy, DB either connected or intentionally unconfigured (static mode)
+    // - 'degraded': DB connecting/disconnecting (transient)
+    // - 'error': DB configured but disconnected/unavailable
+    let overallStatus = 'ok';
     if (readyState === 2 || readyState === 3) {
       overallStatus = 'degraded';
     } else if (readyState === 0 && env.databaseConfigured) {
       overallStatus = 'error';
     }
+    // If readyState === 0 and !env.databaseConfigured, status remains 'ok' (static mode is valid)
     
     const checks = {
       status: overallStatus,
@@ -320,6 +314,7 @@ app.get('/health', async (_req, res) => {
       uptime: process.uptime(),
       database: {
         status: dbStatus,
+        configured: env.databaseConfigured,
         name: mongoose.connection.name || 'unknown',
         host: mongoose.connection.host || 'unknown',
         readyState: mongoose.connection.readyState,
@@ -337,6 +332,7 @@ app.get('/health', async (_req, res) => {
       uptime: process.uptime(),
       database: {
         status: 'unknown',
+        configured: env.databaseConfigured,
         name: mongoose.connection.name || 'unknown',
         host: mongoose.connection.host || 'unknown',
       },

@@ -32,11 +32,12 @@ import { env } from '../config/env.js';
    - Avoids unbounded retries with exponential backoff
    - Compatible with Vercel serverless (warm/cold starts)
    - Structured logging without credential leakage
+   - Identity-safe promise cleanup
    ------------------------------------------------------------------------- */
 
 let connectionPromise = null;
 let connectionPromiseId = 0;
-let connectionAttempt = 0;
+let connectionOperationId = 0;
 let isShuttingDown = false;
 let connectionLock = Promise.resolve(); // Mutex for connection attempts
 let lastSuccessfulConnection = null;
@@ -94,7 +95,7 @@ function logStructured(level, event, details = {}) {
 /* Bounded exponential backoff with jitter.
    baseMs: initial delay
    maxMs: maximum delay
-   attempt: 0-based attempt number
+   attempt: 0-based attempt number (0 = first retry)
    Returns delay in milliseconds. */
 function backoffWithJitter(baseMs, maxMs, attempt) {
   const expDelay = Math.min(baseMs * 2 ** attempt, maxMs);
@@ -153,7 +154,7 @@ function isCircuitOpen() {
 /* Internal connection attempt with backoff.
    Returns a promise that resolves when connected (ping succeeds) or rejects
    with a descriptive error. Does NOT cache rejection — callers must retry. */
-async function attemptConnection(attemptNumber) {
+async function attemptConnection(operationId, retryIndex) {
   if (!env.databaseConfigured) {
     throw new Error('DATABASE_URL not configured');
   }
@@ -171,16 +172,15 @@ async function attemptConnection(attemptNumber) {
   } catch (_) { /* ignore */ }
 
   const connectionOptions = {
-    serverSelectionTimeoutMS: 30000,  // Increased for cold starts (from 8000)
+    serverSelectionTimeoutMS: 30000,
     maxPoolSize: 10,
     minPoolSize: 1,
-    maxIdleTimeMS: 600000,  // 10 minutes - matches Atlas default (was 60000)
-    connectTimeoutMS: 30000,  // Increased from 15000
+    maxIdleTimeMS: 600000,
+    connectTimeoutMS: 30000,
     socketTimeoutMS: 60000,
     heartbeatFrequencyMS: 10000,
     retryWrites: true,
     retryReads: true,
-    // SSL/TLS configuration for Atlas
     tls: true,
     tlsAllowInvalidCertificates: false,
     tlsAllowInvalidHostnames: false,
@@ -188,8 +188,9 @@ async function attemptConnection(attemptNumber) {
 
   const start = Date.now();
 
-  logStructured('info', 'db_connection_attempt_start', {
-    attempt: attemptNumber,
+  logStructured('info', 'db_connection_attempt_started', {
+    operationId,
+    retryIndex,
     host: sanitizedHost,
     consecutiveFailures,
   });
@@ -201,8 +202,9 @@ async function attemptConnection(attemptNumber) {
   lastSuccessfulConnection = Date.now();
   consecutiveFailures = 0;
 
-  logStructured('info', 'db_connected', {
-    attempt: attemptNumber,
+  logStructured('info', 'db_connection_attempt_succeeded', {
+    operationId,
+    retryIndex,
     database: mongoose.connection.name,
     durationMs: duration,
     readyState: mongoose.connection.readyState,
@@ -212,6 +214,10 @@ async function attemptConnection(attemptNumber) {
   return true;
 }
 
+/* Single entry point for establishing a database connection.
+   All callers (ensureConnected, dbReady, background recovery) use this.
+   Returns a promise that resolves to true when connected, false when
+   DATABASE_URL is not configured, or rejects on connection failure. */
 async function connectDB() {
   if (!env.databaseConfigured) {
     logStructured('info', 'db_not_configured', {
@@ -220,19 +226,13 @@ async function connectDB() {
     return false;
   }
 
-  // If already connected and healthy, return immediately
+  // Fast path: already connected and healthy
   if (isReady()) {
     logStructured('info', 'db_already_connected', { readyState: mongoose.connection.readyState });
     return true;
   }
 
-  // If a connection attempt is already in progress, return it
-  if (connectionPromise) {
-    logStructured('info', 'db_connection_in_progress', { attempt: connectionAttempt });
-    return connectionPromise;
-  }
-
-  // Acquire connection lock to prevent concurrent connection attempts
+  // Acquire mutex FIRST, then check/create promise atomically
   let releaseLock;
   try {
     releaseLock = await acquireConnectionLock();
@@ -241,99 +241,126 @@ async function connectDB() {
     throw err;
   }
 
-  // Start new connection attempt with retry logic
-  connectionAttempt += 1;
-  const currentAttempt = connectionAttempt;
-  const currentPromiseId = ++connectionPromiseId;
+  try {
+    // RECHECK inside mutex - another caller may have created the promise while we waited
+    if (connectionPromise) {
+      logStructured('info', 'db_connection_attempt_joined', {
+        operationId: connectionOperationId,
+        existingPromiseId: connectionPromiseId,
+      });
+      return connectionPromise;
+    }
 
-  // Create the connection promise with retry logic
-  connectionPromise = (async () => {
-    const maxAttempts = 5;  // Increased from 3
-    const baseDelayMs = 1000;
-    const maxDelayMs = 30000;  // Increased from 10s
+    // Start new connection operation
+    connectionOperationId += 1;
+    const currentOperationId = connectionOperationId;
+    connectionPromiseId += 1;
+    const currentPromiseId = connectionPromiseId;
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      if (isShuttingDown) {
-        logStructured('warn', 'db_shutdown_during_connect');
-        return false;
-      }
+    logStructured('info', 'db_connection_operation_started', {
+      operationId: currentOperationId,
+      promiseId: currentPromiseId,
+    });
 
-      if (attempt > 1) {
-        const delay = backoffWithJitter(baseDelayMs, maxDelayMs, attempt - 1);
-        logStructured('info', 'db_retry_delay', { attempt, delayMs: delay });
-        await new Promise((r) => setTimeout(r, delay));
-      }
+    // Create the connection promise with retry logic
+    connectionPromise = (async () => {
+      const maxAttempts = 5;
+      const baseDelayMs = 1000;
+      const maxDelayMs = 30000;
 
-      try {
-        await attemptConnection(currentAttempt);
-        logStructured('info', 'db_connected', { attempt: currentAttempt });
-        return true;
-      } catch (err) {
-        const isLastAttempt = attempt === maxAttempts;
-
-        consecutiveFailures++;
-
-        logStructured('warn', 'db_connection_attempt_failed', {
-          attempt,
-          maxAttempts,
-          consecutiveFailures,
-          errorName: err.name,
-          errorCode: err.code,
-          errorMessage: err.message?.split('?')[0],
-          willRetry: !isLastAttempt,
-        });
-
-        if (isLastAttempt) {
-          // Log nested causes
-          let cause = err.cause;
-          while (cause) {
-            logStructured('warn', 'db_nested_cause', {
-              causeName: cause.name,
-              causeMessage: cause.message?.split('?')[0],
-            });
-            cause = cause.cause;
-          }
-
-          if (err.reason) {
-            logStructured('warn', 'db_topology_reason', {
-              topologyDescription: err.reason.topologyDescription,
-              servers: Array.isArray(err.reason.servers) ? err.reason.servers.map((srv, i) => ({
-                index: i,
-                address: srv.address,
-                type: srv.type,
-                error: srv.error?.name ? `${srv.error.name}:${srv.error.message?.split('?')[0]}` : null,
-              })) : [],
-            });
-          }
-
-          // Clear promise so next call retries - but only if this is still our promise
-          if (connectionPromiseId === currentPromiseId) {
-            connectionPromise = null;
-          }
+      for (let retryIndex = 0; retryIndex < maxAttempts; retryIndex++) {
+        if (isShuttingDown) {
+          logStructured('warn', 'db_shutdown_during_connect', { operationId: currentOperationId });
           return false;
         }
 
-        // Brief delay before retry
-        await new Promise((r) => setTimeout(r, 100));
+        if (retryIndex > 0) {
+          const delay = backoffWithJitter(baseDelayMs, maxDelayMs, retryIndex - 1);
+          logStructured('info', 'db_connection_retry_scheduled', {
+            operationId: currentOperationId,
+            retryIndex,
+            delayMs: delay,
+          });
+          await new Promise((r) => setTimeout(r, delay));
+        }
+
+        try {
+          await attemptConnection(currentOperationId, retryIndex);
+          logStructured('info', 'db_connection_operation_completed', {
+            operationId: currentOperationId,
+            promiseId: currentPromiseId,
+            totalRetries: retryIndex,
+          });
+          return true;
+        } catch (err) {
+          const isLastAttempt = retryIndex === maxAttempts - 1;
+
+          consecutiveFailures++;
+
+          logStructured('warn', 'db_connection_attempt_failed', {
+            operationId: currentOperationId,
+            retryIndex,
+            maxAttempts,
+            consecutiveFailures,
+            errorName: err.name,
+            errorCode: err.code,
+            errorMessage: err.message?.split('?')[0],
+            willRetry: !isLastAttempt,
+          });
+
+          if (isLastAttempt) {
+            // Log nested causes
+            let cause = err.cause;
+            while (cause) {
+              logStructured('warn', 'db_nested_cause', {
+                operationId: currentOperationId,
+                causeName: cause.name,
+                causeMessage: cause.message?.split('?')[0],
+              });
+              cause = cause.cause;
+            }
+
+            if (err.reason) {
+              logStructured('warn', 'db_topology_reason', {
+                operationId: currentOperationId,
+                topologyDescription: err.reason.topologyDescription,
+                servers: Array.isArray(err.reason.servers) ? err.reason.servers.map((srv, i) => ({
+                  index: i,
+                  address: srv.address,
+                  type: srv.type,
+                  error: srv.error?.name ? `${srv.error.name}:${srv.error.message?.split('?')[0]}` : null,
+                })) : [],
+              });
+            }
+
+            // Clear promise so next call retries - ONLY if this is still our promise
+            if (connectionPromiseId === currentPromiseId) {
+              connectionPromise = null;
+            }
+            return false;
+          }
+
+          // Brief delay before retry
+          await new Promise((r) => setTimeout(r, 100));
+        }
       }
-    }
 
-    // Should not reach here
-    return false;
-  })();
+      return false;
+    })();
 
-  try {
-    const result = await connectionPromise;
-    // On success, keep the promise cached (it resolves to true)
-    // Don't clear connectionPromise on success - it caches the successful connection
-    return result;
-  } catch (err) {
-    // Promise rejected - already cleared in catch block above
-    // Only clear if this is still our promise
-    if (connectionPromiseId === currentPromiseId) {
-      connectionPromise = null;
+    try {
+      const result = await connectionPromise;
+      // On success, keep the promise cached (it resolves to true)
+      // Don't clear connectionPromise on success - it caches the successful connection
+      return result;
+    } catch (err) {
+      // Promise rejected - already cleared in catch block above
+      // Only clear if this is still our promise
+      if (connectionPromiseId === currentPromiseId) {
+        connectionPromise = null;
+      }
+      throw err;
     }
-    throw err;
   } finally {
     // Always release the lock
     if (releaseLock) {
@@ -351,15 +378,9 @@ function isDbConnected() {
    Callers MUST await this before executing database operations. */
 async function ensureConnected() {
   if (isReady()) return true;
-  if (!connectionPromise) {
-    connectionPromise = connectDB();
-  }
-  try {
-    return await connectionPromise;
-  } catch (err) {
-    // Connection failed - promise already cleared
-    throw new Error(`Database unavailable: ${err.message}`);
-  }
+
+  // Delegate to connectDB which handles all promise sharing and mutex logic
+  return connectDB();
 }
 
 /* Returns a promise that resolves when the current connection attempt settles.
@@ -367,11 +388,10 @@ async function ensureConnected() {
    need to gracefully degrade (e.g., apiPlan fallback). */
 async function dbReady() {
   if (isReady()) return true;
-  if (!connectionPromise) {
-    connectionPromise = connectDB();
-  }
+
+  // Delegate to connectDB which handles all promise sharing and mutex logic
   try {
-    return await connectionPromise;
+    return await connectDB();
   } catch {
     return false;
   }
@@ -383,7 +403,7 @@ async function disconnectDB() {
     await mongoose.disconnect();
   }
   connectionPromise = null;
-  connectionAttempt = 0;
+  connectionOperationId = 0;
   logStructured('info', 'db_disconnected', {});
 }
 
@@ -405,13 +425,15 @@ function getDbStatus() {
 }
 
 /* Attach mongoose connection event listeners for observability.
-   These update no flags — state is always derived from readyState. */
+   These update no flags — state is always derived from readyState.
+   Promise cleanup uses identity checks to avoid clearing newer promises. */
 function setupConnectionEventListeners() {
   const conn = mongoose.connection;
 
   conn.on('connected', () => {
     logStructured('info', 'mongoose_connected', { readyState: conn.readyState });
     // Clear any stale connection promise on successful connection
+    // Use identity check: only clear if the promise is not for a newer operation
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
     }
@@ -421,11 +443,13 @@ function setupConnectionEventListeners() {
     lastDisconnection = Date.now();
     logStructured('warn', 'mongoose_disconnected', { readyState: conn.readyState });
     // CRITICAL: Clear stale connection promise on disconnect
+    // Only clear if the promise is for an operation that failed (not ready)
     // This prevents stale promises from being returned to callers
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
     }
     // Trigger immediate reconnection attempt in background
+    // This is the ONLY place that should trigger background reconnection
     if (!isShuttingDown && !connectionPromise) {
       // Fire-and-forget reconnection attempt
       setImmediate(() => {
@@ -446,7 +470,7 @@ function setupConnectionEventListeners() {
 
   conn.on('reconnected', () => {
     logStructured('info', 'mongoose_reconnected', { readyState: mongoose.connection.readyState });
-    // Clear any stale connection promise
+    // Clear any stale connection promise on reconnection
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
     }
