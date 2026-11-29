@@ -18,6 +18,7 @@ import { Category } from '../models/Category.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { defaultSku } from '../models/Product.js';
+import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
 
 const router = Router();
 
@@ -45,7 +46,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
 const MANIFEST_PATH = path.join(PROJECT_ROOT, 'whatsapp-products-manifest.json');
-const IMAGES_MANIFEST_PATH = path.join(PROJECT_ROOT, 'whatsapp-images-manifest.json');
 
 function loadManifest() {
   if (!fs.existsSync(MANIFEST_PATH)) {
@@ -54,18 +54,66 @@ function loadManifest() {
   return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf-8'));
 }
 
-function loadImagesManifest() {
-  if (!fs.existsSync(IMAGES_MANIFEST_PATH)) {
-    throw ApiError.notFound('WhatsApp images manifest not found');
+function getB2Config() {
+  const required = ['B2_BUCKET_NAME', 'B2_ENDPOINT', 'B2_REGION', 'B2_KEY_ID', 'B2_APPLICATION_KEY'];
+  const config = {};
+  
+  for (const key of required) {
+    const value = process.env[key]?.trim();
+    if (!value) {
+      throw ApiError.internal(`Missing B2 configuration: ${key}`);
+    }
+    config[key] = value;
   }
-  return JSON.parse(fs.readFileSync(IMAGES_MANIFEST_PATH, 'utf-8'));
+  
+  return {
+    bucket: config.B2_BUCKET_NAME,
+    endpoint: config.B2_ENDPOINT,
+    region: config.B2_REGION,
+    accessKeyId: config.B2_KEY_ID,
+    secretAccessKey: config.B2_APPLICATION_KEY,
+  };
 }
 
-function createImageMapping(imagesManifest) {
+function createB2Client(config) {
+  return new S3Client({
+    region: config.region,
+    endpoint: config.endpoint,
+    credentials: {
+      accessKeyId: config.accessKeyId,
+      secretAccessKey: config.secretAccessKey,
+    },
+    forcePathStyle: true,
+  });
+}
+
+async function buildImageMappingFromB2() {
+  const config = getB2Config();
+  const client = createB2Client(config);
+  
   const mapping = {};
-  for (const entry of imagesManifest.mapping) {
-    mapping[entry.originalFilename] = entry.publicPath;
-  }
+  
+  // List all WhatsApp objects in B2
+  let continuationToken = undefined;
+  do {
+    const resp = await client.send(new ListObjectsV2Command({
+      Bucket: config.bucket,
+      Prefix: 'whatsapp/',
+      MaxKeys: 1000,
+      ContinuationToken: continuationToken,
+    }));
+    
+    for (const obj of resp.Contents || []) {
+      // Extract original filename from key (whatsapp/filename.jpg -> filename.jpg)
+      const filename = obj.Key.replace('whatsapp/', '');
+      const publicPath = `/assets/img/${obj.Key}`;
+      mapping[filename] = publicPath;
+    }
+    
+    continuationToken = resp.NextContinuationToken;
+  } while (continuationToken);
+  
+  console.log(`[import-whatsapp-products] Built image mapping from B2: ${Object.keys(mapping).length} images`);
   return mapping;
 }
 
@@ -76,8 +124,7 @@ router.post('/', asyncHandler(async (req, res) => {
   console.log(`[import-whatsapp-products] Starting import: dryRun=${dryRun}`);
   
   const manifest = loadManifest();
-  const imagesManifest = loadImagesManifest();
-  const imageMapping = createImageMapping(imagesManifest);
+  const imageMapping = await buildImageMappingFromB2();
   
   console.log(`[import-whatsapp-products] Loaded ${manifest.products.length} products from manifest`);
   console.log(`[import-whatsapp-products] Loaded ${imagesManifest.mapping.length} image mappings`);
@@ -214,8 +261,7 @@ router.post('/', asyncHandler(async (req, res) => {
 /* GET /api/import-whatsapp-products/preview - Preview what would be imported */
 router.get('/preview', asyncHandler(async (_req, res) => {
   const manifest = loadManifest();
-  const imagesManifest = loadImagesManifest();
-  const imageMapping = createImageMapping(imagesManifest);
+  const imageMapping = await buildImageMappingFromB2();
   
   const preview = manifest.products.map(wpProduct => {
     const imagePaths = wpProduct.images
