@@ -8,7 +8,7 @@
     "start": "node server.js",
     "dev": "node server.js",
     "build": "node -e \"console.log('Astro Vetro has no build step. public/ is plain HTML/CSS/JS and is served as-is by server.js; nothing to compile.')\"",
-    "test": "node --test tests/",
+    "test": "RAZORPAY_KEY_ID=test_key RAZORPAY_KEY_SECRET=test_key_secret_12345 RAZORPAY_WEBHOOK_SECRET=test_webhook_secret_12345 node --test tests/",
     "smoke:admin": "node scripts/smoke-admin.mjs",
     "review:images": "node scripts/generate-image-review.mjs",
     "migrate:catalogue": "node scripts/migrate-catalogue.mjs",
