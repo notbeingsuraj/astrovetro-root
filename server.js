@@ -439,6 +439,7 @@ app.get('/assets/img/:path(*)', async (req, res) => {
       '.png': 'image/png',
       '.webp': 'image/webp',
       '.avif': 'image/avif',
+      '.svg': 'image/svg+xml',
     };
     const contentType = mimeMap[ext] || 'application/octet-stream';
     res.setHeader('Content-Type', contentType);
