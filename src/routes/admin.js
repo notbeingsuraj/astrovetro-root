@@ -15,7 +15,6 @@ import * as blog from '../controllers/adminBlogController.js';
 import * as content from '../controllers/adminContentController.js';
 import * as reports from '../controllers/adminReportController.js';
 import * as system from '../controllers/adminSystemController.js';
-import migrateImagesRouter from '../api/migrate-images.js';
 import { requireAdmin } from '../middleware/auth.js';
 
 const router = Router();
@@ -139,8 +138,7 @@ router.post(
 router.get('/images/library', images.listLibrary);
 router.delete('/images/file', images.deleteLibraryFile);
 
-/* ── B2 Image Migration (one-time) ────────────────────────────────────── */
-router.use('/migrate-images', migrateImagesRouter);
+
 
 /* ── Reports (CSV) ─────────────────────────────────────────────────────── */
 router.get('/reports/products.csv', reports.exportProducts);
