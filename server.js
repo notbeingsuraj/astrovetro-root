@@ -294,44 +294,6 @@ app.get('/health', async (_req, res) => {
       });
     }
     
-    let dbStatus;
-    let dbDegraded = false;
-    
-    switch (mongoose.connection.readyState) {
-      case 0:
-        dbStatus = 'disconnected';
-        break;
-      case 1:
-        dbStatus = 'connected';
-        break;
-      case 2:
-        dbStatus = 'connecting';
-        break;
-      case 3:
-        dbStatus = 'disconnecting';
-        break;
-      default:
-        dbStatus = 'unknown';
-    }
-    
-    // Check storage health (non-blocking)
-    let storageHealth = { provider: 'unknown', configured: false, available: false };
-    try {
-      storageHealth = await checkStorageHealth();
-    } catch (err) {
-      storageHealth = { 
-        provider: 'unknown', 
-        configured: false, 
-        available: false,
-        error: err.message 
-      };
-    }
-    
-    // Determine overall health status
-    // OK: database connected, storage available
-    // Degraded: database connecting/disconnecting, or storage issues
-    // Error: database disconnected when it should be connected
-    let overallStatus = 'ok';
     if (readyState === 2 || readyState === 3) {
       overallStatus = 'degraded';
     } else if (readyState === 0 && env.databaseConfigured) {
