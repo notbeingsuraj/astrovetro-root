@@ -257,7 +257,8 @@ if (apiDisabled) {
 
 /* Health check endpoint — for load balancers, orchestrators, and monitoring.
    Returns 200 if the server is running, with database and storage status.
-   Does NOT block on database connection — reports actual current state. */
+   Does NOT block on database connection — reports actual current state.
+   Triggers background reconnection if database is disconnected. */
 app.get('/health', async (_req, res) => {
   try {
     // Report actual database state WITHOUT waiting for connection
@@ -275,15 +276,42 @@ app.get('/health', async (_req, res) => {
         break;
       case 2:
         dbStatus = 'connecting';
-        dbDegraded = true;
         break;
       case 3:
         dbStatus = 'disconnecting';
-        dbDegraded = true;
         break;
       default:
         dbStatus = 'unknown';
-        dbDegraded = true;
+    }
+    
+    // Trigger background reconnection if database is disconnected
+    // This ensures health checks can trigger background recovery
+    if (readyState === 0 && !isShuttingDown) {
+      // Fire-and-forget reconnection attempt
+      const { connectDB } = await import('./src/db/connect.js');
+      setImmediate(() => {
+        connectDB().catch(() => {}); // Fire and forget
+      });
+    }
+    
+    let dbStatus;
+    let dbDegraded = false;
+    
+    switch (mongoose.connection.readyState) {
+      case 0:
+        dbStatus = 'disconnected';
+        break;
+      case 1:
+        dbStatus = 'connected';
+        break;
+      case 2:
+        dbStatus = 'connecting';
+        break;
+      case 3:
+        dbStatus = 'disconnecting';
+        break;
+      default:
+        dbStatus = 'unknown';
     }
     
     // Check storage health (non-blocking)
@@ -304,9 +332,9 @@ app.get('/health', async (_req, res) => {
     // Degraded: database connecting/disconnecting, or storage issues
     // Error: database disconnected when it should be connected
     let overallStatus = 'ok';
-    if (dbDegraded) {
+    if (readyState === 2 || readyState === 3) {
       overallStatus = 'degraded';
-    } else if (dbStatus === 'disconnected' && env.databaseConfigured) {
+    } else if (readyState === 0 && env.databaseConfigured) {
       overallStatus = 'error';
     }
     
