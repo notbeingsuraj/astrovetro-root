@@ -104,6 +104,31 @@ export function getSessionData(providerOrder, amountInPaise, priced) {
   };
 }
 
+/** Rebuild the frontend session response for an idempotent retry. */
+export function getReplaySessionData(order) {
+  if (order?.payment?.provider === 'cashfree') {
+    if (!order.payment.paymentSessionId || !order.payment.providerOrderId) return null;
+    return {
+      provider: 'cashfree',
+      cashfreeOrderId: order.payment.providerOrderId,
+      paymentSessionId: order.payment.paymentSessionId,
+      cashfreeEnvironment: getCashfreeEnvironment(),
+    };
+  }
+  if (order?.payment?.provider === 'razorpay') {
+    if (!order.payment.providerOrderId) return null;
+    return {
+      provider: 'razorpay',
+      razorpayOrderId: order.payment.providerOrderId,
+      amountInPaise: order.payment.amount,
+      keyId: publicKeyId(),
+      currency: 'INR',
+      orderNumber: order.orderNumber,
+    };
+  }
+  return null;
+}
+
 /** Get Cashfree environment for frontend SDK. */
 export const getCashfreeEnvironment = () => {
   const provider = getProvider();
@@ -129,6 +154,7 @@ export function buildPaymentObject(providerOrder, amountInPaise) {
     return {
       provider: 'cashfree',
       providerOrderId: providerOrder.order_id,
+      paymentSessionId: providerOrder.payment_session_id,
       amount: amountInPaise,
     };
   }
