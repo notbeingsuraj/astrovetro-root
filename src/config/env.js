@@ -79,11 +79,22 @@ export const env = {
     apiVersion: process.env.CASHFREE_API_VERSION || '2023-08-01',
   },
 
-  /* The selected payment provider. Defaults to 'cashfree' if both are
-     configured, otherwise falls back to whichever has credentials. */
+  /* The selected payment provider. 
+     - Explicit PAYMENT_PROVIDER=cashfree|razorpay takes precedence
+     - In production, PAYMENT_PROVIDER=cashfree is required for online payments
+     - Falls back to cashfree if configured, then razorpay if live */
   get paymentProvider() {
     const explicit = process.env.PAYMENT_PROVIDER;
     if (explicit === 'razorpay' || explicit === 'cashfree') return explicit;
+    
+    // In production, require explicit PAYMENT_PROVIDER=cashfree for online payments
+    if (this.isProduction) {
+      if (this.cashfreeConfigured) return 'cashfree';
+      // In production, we don't auto-fallback to Razorpay
+      return null;
+    }
+    
+    // Development: fallback to available provider
     if (this.cashfreeConfigured) return 'cashfree';
     if (this.paymentLive) return 'razorpay';
     return null;

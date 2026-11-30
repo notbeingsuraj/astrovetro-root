@@ -48,12 +48,20 @@ function cashfree() {
       'Online payment is not available right now. Please choose cash on delivery.'
     );
   }
+  
+  // In production, require CASHFREE_ENV=production
+  if (env.isProduction && env.cashfree.env !== 'production') {
+    throw ApiError.conflict(
+      'Cashfree is not configured for production environment.'
+    );
+  }
+  
   if (!client) {
     const environment = env.cashfree.env === 'production' 
       ? CFEnvironment.PRODUCTION 
       : CFEnvironment.SANDBOX;
     // Use the API version from config, fallback to SDK default
-    const apiVersion = env.cashfree.apiVersion || '2026-01-01';
+    const apiVersion = env.cashfree.apiVersion || '2023-08-01';
     client = new Cashfree({
       environment,
       clientId: env.cashfree.clientId,

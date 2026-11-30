@@ -16,9 +16,7 @@ function getProvider() {
   const provider = env.paymentProvider;
   if (provider === 'cashfree') return cashfree;
   if (provider === 'razorpay') return razorpay;
-  // Default to cashfree if configured, otherwise razorpay
-  if (env.cashfreeConfigured) return cashfree;
-  if (env.paymentLive) return razorpay;
+  // No automatic fallback - require explicit configuration
   return null;
 }
 
@@ -88,11 +86,28 @@ export const publicKeyId = () => {
   return provider ? provider.publicKeyId() : null;
 };
 
+/** Build session data for frontend checkout based on provider. */
+export function getSessionData(providerOrder, amountInPaise, priced) {
+  if (env.paymentProvider === 'cashfree') {
+    return {
+      provider: 'cashfree',
+      cashfreeOrderId: providerOrder.order_id,
+      paymentSessionId: providerOrder.payment_session_id || providerOrder.cf_payment_session_id,
+    };
+  }
+  
+  // Razorpay
+  return {
+    provider: 'razorpay',
+    razorpayOrderId: providerOrder.id,
+  };
+}
+
 /** Get Cashfree environment for frontend SDK. */
 export const getCashfreeEnvironment = () => {
   const provider = getProvider();
   return provider && provider.getEnvironment ? provider.getEnvironment() : 'sandbox';
-};
+}
 
 /** Get the active provider name (for checkout). */
 export const getActiveProvider = () => env.paymentProvider;

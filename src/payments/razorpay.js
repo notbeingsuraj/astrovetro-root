@@ -46,6 +46,13 @@ let client = null;
 
 /** Lazily constructed, and only when both credentials exist. */
 function razorpay() {
+  // In production, Razorpay should not be used if Cashfree is the configured provider
+  if (env.isProduction && env.paymentProvider === 'cashfree') {
+    throw ApiError.conflict(
+      'Razorpay is not the active payment provider in production. Cashfree is the configured provider.'
+    );
+  }
+  
   if (!env.paymentLive) {
     throw ApiError.conflict(
       'Card and UPI payment are not available right now. Please choose cash on delivery.'
