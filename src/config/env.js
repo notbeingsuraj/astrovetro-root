@@ -105,18 +105,36 @@ export const env = {
     return Boolean(this.cashfree.clientId && this.cashfree.clientSecret);
   },
 
-  /* Razorpay is only usable when both credentials are present. Without them
-     checkout must refuse rather than pretend, which is why `paymentLive` is
-     derived and not guessed per-request. */
+  /* Online payments are live when the selected payment provider is properly configured.
+     - For Cashfree: requires clientId, clientSecret, and in production also webhookSecret and CASHFREE_ENV=production
+     - For Razorpay: requires keyId and keySecret */
   get paymentLive() {
-    return Boolean(this.razorpay.keyId && this.razorpay.keySecret);
+    if (this.paymentProvider === 'cashfree') {
+      if (!this.cashfreeConfigured) return false;
+      if (this.isProduction) {
+        // Production requires webhook secret and production environment
+        return Boolean(this.cashfree.webhookSecret && this.cashfree.env === 'production');
+      }
+      // Sandbox/development just needs credentials
+      return this.cashfreeConfigured;
+    }
+    if (this.paymentProvider === 'razorpay') {
+      return Boolean(this.razorpay.keyId && this.razorpay.keySecret);
+    }
+    return false;
   },
 
   /* Alias kept so callers can read the capability without reaching through to
      the razorpay sub-object. `configured` means "keys are present" for the
      active provider; `live` means the same thing plus a webhook secret. */
   get paymentsConfigured() {
-    return this.cashfreeConfigured || this.paymentLive;
+    if (this.paymentProvider === 'cashfree') {
+      return this.cashfreeConfigured && (!this.isProduction || (this.cashfree.webhookSecret && this.cashfree.env === 'production'));
+    }
+    if (this.paymentProvider === 'razorpay') {
+      return this.paymentLive;
+    }
+    return false;
   },
 
   get databaseConfigured() {
@@ -152,12 +170,17 @@ export function assertProductionSecrets() {
   }
   /* Cashfree validation when it is the selected provider. */
   if (env.paymentProvider === 'cashfree') {
-    const { clientId, clientSecret, webhookSecret } = env.cashfree;
+    const { clientId, clientSecret, webhookSecret, env: cfEnv } = env.cashfree;
     if (!clientId || !clientSecret) {
       problems.push('CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET must be set when PAYMENT_PROVIDER=cashfree.');
     }
-    if (env.isProduction && !webhookSecret) {
-      problems.push('CASHFREE_WEBHOOK_SECRET must be set in production when using Cashfree.');
+    if (env.isProduction) {
+      if (!webhookSecret) {
+        problems.push('CASHFREE_WEBHOOK_SECRET must be set in production when using Cashfree.');
+      }
+      if (cfEnv !== 'production') {
+        problems.push('CASHFREE_ENV must be "production" in production when using Cashfree.');
+      }
     }
   }
   /* Razorpay validation when it is the selected provider. */
