@@ -211,10 +211,10 @@ async function resolveAddress(userId, body) {
    formats (+91, 91, spaces, hyphens and a domestic leading zero) to the
    ten-digit mobile number expected by the provider. */
 function normalizeCashfreePhone(value) {
-  let digits = String(value || '').replace(/\\D/g, '');
+  let digits = String(value || '').replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
   if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
-  return /^[6-9]\\d{9}$/.test(digits) ? digits : '';
+  return /^[6-9]\d{9}$/.test(digits) ? digits : '';
 }
 
 const checkoutSchema = z.object({
