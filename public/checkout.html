@@ -354,7 +354,7 @@ function wire() {
       selectedAddressId = r.value;
       AV.qs('#newAddrWrap')?.setAttribute('hidden', '');
       const phoneInput = AV.qs('#paymentPhone');
-      if (phoneInput && !phoneInput.value.trim()) phoneInput.value = selectedDeliveryPhone();
+      if (phoneInput) phoneInput.value = selectedDeliveryPhone();
       updatePlace();
     })
   );
