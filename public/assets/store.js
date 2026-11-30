@@ -43,6 +43,9 @@ window.AV = window.AV || {};
   };
   BRAND.alt = 'Astro Vetro';
 
+  /* Expose BRAND through AV namespace for cross-module access (e.g., admin.js) */
+  AV.brand = BRAND;
+
   /* Navigation links used by headerHTML() — single source of truth */
   const nav = [
     ['Home', '/home.html'],
