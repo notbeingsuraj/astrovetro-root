@@ -180,6 +180,8 @@ const orderSchema = new mongoose.Schema(
     payment: {
       provider: { type: String, default: null },
       providerOrderId: { type: String, default: null, index: true },
+      /* Needed to replay an idempotent checkout after a lost HTTP response. */
+      paymentSessionId: { type: String, default: null, select: false },
       providerPaymentId: { type: String, default: null },
       signature: { type: String, default: null },
       paidAt: { type: Date, default: null },
