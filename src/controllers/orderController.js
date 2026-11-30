@@ -474,6 +474,8 @@ export const checkoutSession = asyncHandler(async (req, res) => {
     customer_phone: body.contactPhone || req.user.phone || '',
   };
 
+  const customerName = req.user.name || 'Customer';
+
   const providerOrder = await payments.createProviderOrder({
     amountInPaise,
     receipt: orderNumber,
@@ -483,6 +485,7 @@ export const checkoutSession = asyncHandler(async (req, res) => {
       amount: String(amountInPaise),
       currency: 'INR',
       email: body.contactEmail || req.user.email,
+      customerName,
       orderNote: `Astro Vetro order ${orderNumber}`,
       returnUrl: `${env.frontendUrl}/orders/${orderNumber}?payment=done`,
       notifyUrl: `${env.frontendUrl}/api/webhooks/${payments.getActiveProvider()}`,

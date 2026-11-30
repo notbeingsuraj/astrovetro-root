@@ -85,6 +85,9 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
   const cf = cashfree();
   const orderAmount = amountInPaise / 100; // Cashfree expects amount in rupees, not paise
 
+  // Ensure customer_name is provided (required by Cashfree)
+  const customerName = notes.customerName || notes.name || 'Customer';
+
   return cf.PGCreateOrder({
     order_id: receipt,
     order_amount: orderAmount,
@@ -92,6 +95,7 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
     order_note: notes.orderNote || 'Astro Vetro order',
     customer_details: customerDetails || {
       customer_id: notes.userId || 'guest',
+      customer_name: customerName,
       customer_email: notes.email || '',
       customer_phone: notes.phone || '',
     },
@@ -100,9 +104,6 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
       notify_url: notes.notifyUrl || `${env.frontendUrl}/api/webhooks/cashfree`,
       payment_methods: 'cc,dc,nb,upi,wallet',
     },
-  }, {
-    // Pass API version explicitly if supported
-    xApiVersion: env.cashfree.apiVersion || '2026-01-01'
   });
 }
 
