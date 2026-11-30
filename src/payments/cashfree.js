@@ -97,7 +97,8 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
 
   // PGCreateOrder expects the order object as the FIRST argument.
   // API version is read from client.XApiVersion (set during client initialization).
-  return cf.PGCreateOrder({
+  // The SDK returns an Axios response object; extract the data.
+  const response = await cf.PGCreateOrder({
     order_id: receipt,
     order_amount: orderAmount,
     order_currency: 'INR',
@@ -114,6 +115,16 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
       payment_methods: 'cc,dc,upi',
     },
   });
+
+  // Cashfree SDK returns Axios response; actual order data is in response.data
+  const orderData = response?.data;
+  if (!orderData) {
+    throw ApiError.internal('Cashfree returned an empty response');
+  }
+  if (!orderData.payment_session_id) {
+    throw ApiError.internal('Cashfree did not return a payment_session_id');
+  }
+  return orderData;
 }
 
 /**

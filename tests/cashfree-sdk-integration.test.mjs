@@ -46,12 +46,15 @@ describe('Cashfree SDK Integration - Unit Tests', () => {
     
     const mockClient = {
       XApiVersion: '2023-08-01',
+      // SDK returns Axios response with data property
       PGCreateOrder: async (firstArg) => {
         capturedFirstArg = firstArg;
         return { 
-          order_id: firstArg.order_id, 
-          payment_session_id: 'test_session_id',
-          cf_order_id: 'cf_test_order_id'
+          data: {
+            order_id: firstArg.order_id, 
+            payment_session_id: 'test_session_id',
+            cf_order_id: 'cf_test_order_id'
+          }
         };
       },
     };
@@ -107,9 +110,10 @@ describe('Cashfree SDK Integration - Unit Tests', () => {
     
     const mockClient = {
       XApiVersion: '2023-08-01',
+      // SDK returns Axios response with data property
       PGCreateOrder: async (firstArg) => {
         capturedBody = firstArg;
-        return { order_id: 'TEST', payment_session_id: 'sess', cf_order_id: 'cf_test' };
+        return { data: { order_id: 'TEST', payment_session_id: 'sess', cf_order_id: 'cf_test' } };
       },
     };
     
@@ -127,9 +131,10 @@ describe('Cashfree SDK Integration - Unit Tests', () => {
     
     const mockClient = {
       XApiVersion: '2023-08-01',
+      // SDK returns Axios response with data property
       PGCreateOrder: async (orderObj) => {
         capturedPhone = orderObj.customer_details?.customer_phone;
-        return { order_id: orderObj.order_id, payment_session_id: 'sess', cf_order_id: 'cf_test' };
+        return { data: { order_id: orderObj.order_id, payment_session_id: 'sess', cf_order_id: 'cf_test' } };
       },
     };
     
@@ -170,10 +175,11 @@ describe('Cashfree SDK Integration - Unit Tests', () => {
     
     const mockClient = {
       get XApiVersion() { return clientXApiVersion; },
+      // SDK returns Axios response with data property
       PGCreateOrder: async (orderObj) => {
         // Verify client has XApiVersion set
         assert.strictEqual(clientXApiVersion, '2023-08-01', 'Client should have XApiVersion set');
-        return { order_id: orderObj.order_id, payment_session_id: 'sess', cf_order_id: 'cf_test' };
+        return { data: { order_id: orderObj.order_id, payment_session_id: 'sess', cf_order_id: 'cf_test' } };
       },
     };
     

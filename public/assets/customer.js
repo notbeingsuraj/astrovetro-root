@@ -456,8 +456,15 @@ AV.customer = (() => {
     const environment = session.cashfreeEnvironment || 'sandbox';
     const Cashfree = await loadCashfree(environment);
     return new Promise((resolve, reject) => {
+      // Validate paymentSessionId is present and non-empty
+      const paymentSessionId = session.paymentSessionId;
+      if (!paymentSessionId || typeof paymentSessionId !== 'string' || !paymentSessionId.trim()) {
+        reject(new Error('Payment session ID is missing or invalid. Please try again or contact support.'));
+        return;
+      }
+
       const checkoutOptions = {
-        paymentSessionId: session.paymentSessionId,
+        paymentSessionId,
         // Use redirect mode (default) - customer is redirected to Cashfree hosted page
         // For embedded mode, you would set redirect: false and provide a container
         redirect: true,
