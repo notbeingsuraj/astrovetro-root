@@ -95,6 +95,16 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
     throw ApiError.badRequest('Customer phone number is required for Cashfree payment. Please provide a valid phone number.');
   }
 
+  // Diagnostic logging for payment session creation
+  const diagnostic = {
+    environment: env.cashfree.env,
+    apiVersion: cf.XApiVersion,
+    hasClientId: !!env.cashfree.clientId,
+    hasClientSecret: !!env.cashfree.clientSecret,
+    receipt,
+    orderAmount,
+  };
+
   // PGCreateOrder expects the order object as the FIRST argument.
   // API version is read from client.XApiVersion (set during client initialization).
   // The SDK returns an Axios response object; extract the data.
@@ -118,12 +128,41 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
 
   // Cashfree SDK returns Axios response; actual order data is in response.data
   const orderData = response?.data;
+  
+  // Diagnostic logging
+  if (orderData) {
+    diagnostic.paymentSessionIdPresent = !!orderData.payment_session_id;
+    diagnostic.paymentSessionIdLength = orderData.payment_session_id?.length || 0;
+    diagnostic.cfOrderId = orderData.cf_order_id || orderData.order_id;
+    diagnostic.orderStatus = orderData.order_status;
+  } else {
+    diagnostic.responseKeys = response ? Object.keys(response) : 'no response';
+    diagnostic.responseDataKeys = response?.data ? Object.keys(response.data) : 'no data';
+  }
+  
+  console.info('[Cashfree Order Creation]', diagnostic);
+  
   if (!orderData) {
     throw ApiError.internal('Cashfree returned an empty response');
   }
   if (!orderData.payment_session_id) {
+    console.error('[Cashfree Order Creation] Missing payment_session_id', {
+      ...diagnostic,
+      responseKeys: orderData ? Object.keys(orderData) : 'no data',
+    });
     throw ApiError.internal('Cashfree did not return a payment_session_id');
   }
+  
+  // Verify payment_session_id format (should be a non-empty string)
+  if (typeof orderData.payment_session_id !== 'string' || !orderData.payment_session_id.trim()) {
+    console.error('[Cashfree Order Creation] Invalid payment_session_id format', {
+      ...diagnostic,
+      paymentSessionIdType: typeof orderData.payment_session_id,
+      paymentSessionIdValue: orderData.payment_session_id,
+    });
+    throw ApiError.internal('Cashfree returned an invalid payment_session_id');
+  }
+  
   return orderData;
 }
 

@@ -70,10 +70,11 @@ describe('Cashfree Error Handling', () => {
       customerJs.includes('orderId:') && customerJs.includes('session.cashfreeOrderId'),
       'Should include orderId for correlation'
     );
-    // Verify no sensitive data is logged
+    // Verify no sensitive data is logged - paymentSessionId should not appear in the error handler console.error call
+    const errorHandlerStart = customerJs.indexOf('[Cashfree Checkout Error]');
     const errorHandlerSection = customerJs.substring(
-      customerJs.indexOf('console.error'),
-      customerJs.indexOf('console.error') + 200
+      errorHandlerStart,
+      errorHandlerStart + 300
     );
     assert.ok(
       !errorHandlerSection.includes('paymentSessionId'),

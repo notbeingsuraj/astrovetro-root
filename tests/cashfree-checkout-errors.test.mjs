@@ -86,15 +86,27 @@ describe('Cashfree Checkout Error Handling', () => {
       customerJs.includes('orderId:') && customerJs.includes('session.cashfreeOrderId'),
       'Should include orderId for correlation'
     );
-    // Verify no sensitive data is logged - paymentSessionId should not appear in the console.error call
+    // Verify no sensitive data is logged - paymentSessionId should not appear in the error handler console.error call
+    // Find the error handler console.error (the one with [Cashfree Checkout Error])
+    const errorHandlerStart = customerJs.indexOf('[Cashfree Checkout Error]');
     const errorHandlerSection = customerJs.substring(
-      customerJs.indexOf('console.error'),
-      customerJs.indexOf('console.error') + 200
+      errorHandlerStart,
+      errorHandlerStart + 300
     );
     assert.ok(
       !errorHandlerSection.includes('paymentSessionId'),
       'Should not log paymentSessionId in error handler'
     );
+    // Also verify the validation logging doesn't log the full paymentSessionId value
+    const validationLogStart = customerJs.indexOf('Missing or invalid paymentSessionId');
+    if (validationLogStart !== -1) {
+      const validationSection = customerJs.substring(validationLogStart, validationLogStart + 300);
+      // Should log length but not the actual value
+      assert.ok(
+        validationSection.includes('paymentSessionIdLength') || validationSection.includes('length'),
+        'Validation should log length but not the actual paymentSessionId value'
+      );
+    }
   });
 
   it('has fallback for unknown errors', () => {

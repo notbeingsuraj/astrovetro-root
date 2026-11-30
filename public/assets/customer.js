@@ -459,7 +459,25 @@ AV.customer = (() => {
       // Validate paymentSessionId is present and non-empty
       const paymentSessionId = session.paymentSessionId;
       if (!paymentSessionId || typeof paymentSessionId !== 'string' || !paymentSessionId.trim()) {
+        console.error('[Cashfree Frontend] Missing or invalid paymentSessionId', {
+          hasPaymentSessionId: !!session.paymentSessionId,
+          paymentSessionIdType: typeof session.paymentSessionId,
+          paymentSessionIdLength: session.paymentSessionId?.length || 0,
+          environment,
+          cashfreeOrderId: session.cashfreeOrderId,
+        });
         reject(new Error('Payment session ID is missing or invalid. Please try again or contact support.'));
+        return;
+      }
+
+      // Additional validation: paymentSessionId should be a reasonable length
+      // Cashfree payment_session_id typically has a specific format
+      if (paymentSessionId.length < 10) {
+        console.error('[Cashfree Frontend] paymentSessionId appears too short', {
+          paymentSessionIdLength: paymentSessionId.length,
+          cashfreeOrderId: session.cashfreeOrderId,
+        });
+        reject(new Error('Payment session ID appears invalid. Please try again or contact support.'));
         return;
       }
 
