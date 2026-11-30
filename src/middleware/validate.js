@@ -34,16 +34,22 @@ export const validate = (schema, source = 'body') => (req, _res, next) => {
 /* Credential endpoints: tight, because this is where password guessing pays
    off. 10 attempts per 15 minutes is enough for a real customer and useless
    for an attack. */
-export const authLimiter = getAuthLimiter();
+let _authLimiter = null;
+let _signupLimiter = null;
+let _checkoutLimiter = null;
+let _writeLimiter = null;
 
-export const signupLimiter = getSignupLimiter();
+function createLazyLimiter(getter) {
+  return (req, res, next) => {
+    const limiter = getter();
+    return limiter(req, res, next);
+  };
+}
 
-/* Order creation gets its own, looser limit: it is the one route a legitimate
-   customer may retry after a slow payment, and it is already protected by the
-   idempotency key, so a double submit cannot create two orders anyway. */
-export const checkoutLimiter = getCheckoutLimiter();
-
-export const writeLimiter = getWriteLimiter();
+export const authLimiter = createLazyLimiter(getAuthLimiter);
+export const signupLimiter = createLazyLimiter(getSignupLimiter);
+export const checkoutLimiter = createLazyLimiter(getCheckoutLimiter);
+export const writeLimiter = createLazyLimiter(getWriteLimiter);
 
 /* ── Shared field schemas ───────────────────────────────────────────────────
    Defined once because the same address shape is validated when saving an

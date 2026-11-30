@@ -6,10 +6,14 @@ import helmet from 'helmet';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { createProxyMiddleware } from 'http-proxy-middleware';
-import { connectDB, isConnected, disconnectDB, dbReady, ensureConnected, isShuttingDown } from './src/db/connect.js';
+import { connectDB, isConnected, disconnectDB, dbReady, ensureConnected, isShuttingDown, setShuttingDown } from './src/db/connect.js';
 import { seedIfEmpty } from './src/db/seed.js';
 import { setStorageAdapter, getAvailableAdapters, getStorageAdapter, checkStorageHealth } from './src/utils/storage.js';
 import { initializeRateLimiters } from './src/middleware/rateLimitStore.js';
+import { requestDrainMiddleware, startDrain, getDrainState, waitForDrain } from './src/middleware/requestDrain.js';
+import { auditLogMiddleware } from './src/middleware/auditLog.js';
+import contactRoutes from './src/routes/contact.js';
+import newsletterRoutes from './src/routes/newsletter.js';
 
 // Load environment variables before importing config
 import 'dotenv/config';
@@ -18,6 +22,9 @@ import { env, assertProductionSecrets } from './src/config/env.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT || 5173);
+
+// Track active sockets for explicit force-close (Node 18.13.0+)
+const activeSockets = new Set();
 
 /* Initialize distributed rate limiters before loading routes.
    This must happen before any route imports validate.js.
@@ -171,6 +178,12 @@ app.use(
 /* Needed for the httpOnly session cookie. Registered before any /api route so
    the auth middleware can read it. */
 app.use(cookieParser());
+
+/* Audit log middleware — logs security-relevant requests for audit trail */
+app.use(auditLogMiddleware);
+
+/* Request drain middleware — tracks in-flight requests for graceful drain */
+app.use(requestDrainMiddleware);
 
 /* CORS — allow credentialed requests from explicitly configured frontend origins.
    Only applied to /api routes; static files are served same-origin.
@@ -528,19 +541,73 @@ if (!isServerless) {
 
   /* Graceful shutdown — finish in-flight requests, close DB connections. */
   const shutdown = async (signal) => {
-    console.log(`[shutdown] ${signal} received, closing server...`);
-    server.close(async () => {
-      console.log('[shutdown] HTTP server closed');
-      await disconnectDB();
-      console.log('[shutdown] Database disconnected');
-      process.exit(0);
-    });
-    /* Force exit after 10s if connections don't close */
-    setTimeout(() => {
-      console.error('[shutdown] Force exit after timeout');
-      process.exit(1);
-    }, 10000);
+    if (isShuttingDown) return; // Idempotent for repeated signals
+    setShuttingDown(true);
+
+    const overallDeadlineMs = parseInt(process.env.SHUTDOWN_DEADLINE_MS || '35000', 10);
+    const overallDeadline = Date.now() + overallDeadlineMs;
+
+    console.log(`${signal} received, starting graceful shutdown...`);
+
+    // STEP 1: Activate drain mode (rejects new requests with 503, allows in-flight)
+    startDrain();
+
+    // STEP 2: IMMEDIATELY stop accepting new connections
+    await new Promise((resolve) => server.close(resolve));
+    console.log('HTTP server closed (no new connections accepted)');
+
+    // STEP 3: Wait for in-flight requests to complete within drain deadline
+    const drainResult = await waitForDrain();
+    if (!drainResult.drained) {
+      console.log(`[DRAIN] Drain timeout reached, ${drainResult.inFlightCount} requests still in-flight`);
+    }
+
+    // STEP 4: Explicitly force-close remaining sockets (Node 18.13.0+)
+    // closeAllConnections() destroys all open sockets (keep-alive, hanging requests)
+    if (typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+      console.log('All remaining sockets force-closed via server.closeAllConnections()');
+    } else {
+      // Fallback for older Node: destroy tracked sockets manually
+      for (const socket of activeSockets) {
+        socket.destroy();
+      }
+      console.log(`Force-closed ${activeSockets.size} tracked sockets manually`);
+    }
+    // Verify no active sockets remain
+    const remaining = typeof server.getConnections === 'function'
+      ? await new Promise(r => server.getConnections(r))
+      : activeSockets.size;
+    if (remaining > 0) {
+      console.warn(`[WARN] ${remaining} connections still open after force-close`);
+    } else {
+      console.log('Verified: zero active connections remain');
+    }
+
+    // STEP 5: Await MongoDB shutdown within remaining overall deadline
+    const remainingMs = overallDeadline - Date.now();
+    const mongoTimeoutMs = Math.max(1000, Math.min(remainingMs, 10000));
+    try {
+      await Promise.race([
+        disconnectDB(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('MongoDB close timeout')), mongoTimeoutMs))
+      ]);
+      console.log('MongoDB connection closed gracefully');
+    } catch (err) {
+      console.error('Error closing MongoDB (forced after timeout):', err.message);
+    }
+
+    // STEP 6: Exit with appropriate status code
+    const exitCode = drainResult.drained ? 0 : 1;
+    process.exit(exitCode);
   };
+
+  // Track active sockets for explicit force-close (Node 18.13.0+)
+  const activeSockets = new Set();
+  server.on('connection', (socket) => {
+    activeSockets.add(socket);
+    socket.on('close', () => activeSockets.delete(socket));
+  });
 
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));

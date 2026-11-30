@@ -37,6 +37,8 @@ import addressRoutes from '../routes/addresses.js';
 import orderRoutes from '../routes/orders.js';
 import checkoutRoutes from '../routes/checkout.js';
 import adminRoutes from '../routes/admin.js';
+import contactRoutes from '../routes/contact.js';
+import newsletterRoutes from '../routes/newsletter.js';
 import migrateImagesRouter from '../api/migrate-images.js';
 import uploadWhatsAppImagesRouter from '../api/upload-whatsapp-images.js';
 import importWhatsAppProductsRouter from '../api/import-whatsapp-products.js';
@@ -219,6 +221,8 @@ router.use('/cart', cartRoutes);
 router.use('/wishlist', wishlistRoutes);
 router.use('/orders', orderRoutes);
 router.use('/checkout', checkoutRoutes);
+router.use('/contact', contactRoutes);
+router.use('/newsletter', newsletterRoutes);
 /* One-time B2 migration endpoint (protected by MIGRATION_SECRET) */
 router.use('/migrate-images', migrateImagesRouter);
 router.use('/upload-whatsapp-images', uploadWhatsAppImagesRouter);
