@@ -88,23 +88,32 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
   // Ensure customer_name is provided (required by Cashfree)
   const customerName = notes.customerName || notes.name || 'Customer';
 
-  return cf.PGCreateOrder({
-    order_id: receipt,
-    order_amount: orderAmount,
-    order_currency: 'INR',
-    order_note: notes.orderNote || 'Astro Vetro order',
-    customer_details: customerDetails || {
-      customer_id: notes.userId || 'guest',
-      customer_name: customerName,
-      customer_email: notes.email || '',
-      customer_phone: notes.phone || '',
-    },
-    order_meta: {
-      return_url: notes.returnUrl || `${env.frontendUrl}/orders/${receipt}?payment=done`,
-      notify_url: notes.notifyUrl || `${env.frontendUrl}/api/webhooks/cashfree`,
-      payment_methods: 'cc,dc,nb,upi,wallet',
-    },
-  });
+  // Validate customer_phone (required by Cashfree)
+  const customerPhone = customerDetails?.customer_phone || notes.phone || '';
+  if (!customerPhone) {
+    throw ApiError.badRequest('Customer phone number is required for Cashfree payment. Please provide a valid phone number.');
+  }
+
+  return cf.PGCreateOrder(
+    env.cashfree.apiVersion || '2023-08-01',
+    {
+      order_id: receipt,
+      order_amount: orderAmount,
+      order_currency: 'INR',
+      order_note: notes.orderNote || 'Astro Vetro order',
+      customer_details: customerDetails || {
+        customer_id: notes.userId || 'guest',
+        customer_name: customerName,
+        customer_email: notes.email || '',
+        customer_phone: customerPhone,
+      },
+      order_meta: {
+        return_url: notes.returnUrl || `${env.frontendUrl}/orders/${receipt}?payment=done`,
+        notify_url: notes.notifyUrl || `${env.frontendUrl}/api/webhooks/cashfree`,
+        payment_methods: 'cc,dc,nb,upi,wallet',
+      },
+    }
+  );
 }
 
 /**

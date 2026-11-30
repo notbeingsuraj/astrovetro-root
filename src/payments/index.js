@@ -91,8 +91,8 @@ export function getSessionData(providerOrder, amountInPaise, priced) {
   if (env.paymentProvider === 'cashfree') {
     return {
       provider: 'cashfree',
-      cashfreeOrderId: providerOrder.order_id,
-      paymentSessionId: providerOrder.payment_session_id || providerOrder.cf_payment_session_id,
+      cashfreeOrderId: providerOrder.order_id || providerOrder.cf_order_id,
+      paymentSessionId: providerOrder.payment_session_id,
     };
   }
   
