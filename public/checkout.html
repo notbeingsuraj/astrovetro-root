@@ -536,6 +536,10 @@ function statusEl(wrap) {
    and never decides that a payment succeeded. */
 async function payAndConfirm(payload) {
   const session = await AV.checkout.session({ ...payload, paymentMethod: 'card' }, attemptKey);
+  if (session.alreadyPaid && session.order?.orderNumber) {
+    done(session.order);
+    return;
+  }
   const activeProvider = session.provider || 'cashfree';
 
   let result;
