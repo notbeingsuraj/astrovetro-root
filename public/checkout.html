@@ -291,6 +291,14 @@ function paymentSection() {
           ? 'Pay now by card, or with any UPI app.'
           : 'Card and UPI payments are not available on this site yet.')}
       </div>
+      <div id="paymentPhoneWrap" style="margin-top:18px" ${paymentMethod === 'cod' ? 'hidden' : ''}>
+        <label for="paymentPhone">Mobile number for Cashfree
+          <input id="paymentPhone" name="contactPhone" type="tel" inputmode="tel"
+            autocomplete="tel" maxlength="16" placeholder="10-digit mobile number"
+            value="${AV.esc(selectedDeliveryPhone())}" ${paymentMethod === 'cod' ? '' : 'required'}>
+        </label>
+        <p class="note">Enter an Indian mobile number that Cashfree can use for your payment.</p>
+      </div>
       ${paymentsLive ? '' : `<p class="note" style="margin-top:12px">We are not able to take card payments at the moment. Cash on delivery is unaffected.</p>`}
     </section>`;
 }
@@ -345,6 +353,8 @@ function wire() {
     r.addEventListener('change', () => {
       selectedAddressId = r.value;
       AV.qs('#newAddrWrap')?.setAttribute('hidden', '');
+      const phoneInput = AV.qs('#paymentPhone');
+      if (phoneInput && !phoneInput.value.trim()) phoneInput.value = selectedDeliveryPhone();
       updatePlace();
     })
   );
@@ -366,6 +376,10 @@ function wire() {
     r.addEventListener('change', () => {
       paymentMethod = r.value;
       pane.querySelectorAll('.pay-opt').forEach((l) => l.classList.toggle('selected', l.contains(r)));
+      const phoneWrap = AV.qs('#paymentPhoneWrap');
+      const phoneInput = AV.qs('#paymentPhone');
+      if (phoneWrap) phoneWrap.hidden = paymentMethod === 'cod';
+      if (phoneInput) phoneInput.required = paymentMethod !== 'cod';
       /* The button label follows the choice, so it never says "Pay" over a
          method that will not be charged now. */
       updatePlace();
@@ -430,8 +444,20 @@ function updatePlace() {
    Two paths, one shared guard. `placing` is what stops a double click from
    becoming two orders if the button is somehow re-entered. */
 
+function selectedDeliveryPhone() {
+  return addresses.find((a) => a.id === selectedAddressId)?.phone || user?.phone || '';
+}
+
 async function place() {
   if (placing || !selectedAddressId) return;
+  if (paymentMethod !== 'cod') {
+    const phoneInput = AV.qs('#paymentPhone');
+    if (!phoneInput?.value.trim()) {
+      phoneInput?.focus();
+      C.say(statusEl(AV.qs('#placeWrap')), 'Enter your mobile number to continue with Cashfree payment.', false);
+      return;
+    }
+  }
   placing = true;
 
   const btn = AV.qs('#placeBtn');
@@ -459,7 +485,9 @@ async function place() {
          sent because the address form may have collected a number that differs
          from the one on the account. The server still decides what to store. */
       contactEmail: user.email || undefined,
-      contactPhone: user.phone || undefined,
+      contactPhone: paymentMethod === 'cod'
+        ? (user.phone || selectedDeliveryPhone() || undefined)
+        : (AV.qs('#paymentPhone')?.value.trim() || selectedDeliveryPhone() || undefined),
     };
 
     /* Both paths pass `attemptKey`, which was minted once when the page loaded.
