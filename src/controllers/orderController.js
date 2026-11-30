@@ -446,12 +446,26 @@ export const checkoutSession = asyncHandler(async (req, res) => {
   const idempotencyKey = req.get('idempotency-key') || body.idempotencyKey;
   const existing = await findByIdempotency(req.user._id, idempotencyKey);
   if (existing) {
+    if (existing.paymentStatus === PAYMENT_STATUS.PAID) {
+      return res.json({
+        success: true,
+        data: { order: existing.toPublic(), replayed: true, alreadyPaid: true },
+      });
+    }
+    if (existing.paymentStatus !== PAYMENT_STATUS.PENDING) {
+      throw ApiError.conflict('This payment attempt is no longer active. Start a new checkout attempt.');
+    }
+    const replaySession = payments.getReplaySessionData(existing);
+    if (!replaySession) {
+      throw ApiError.conflict('The previous payment session cannot be resumed. Start a new checkout attempt.');
+    }
     return res.json({
       success: true,
       data: {
-        order: existing.toPublic(),
+        orderNumber: existing.orderNumber,
+        ...replaySession,
+        idempotencyKey: idempotencyKey || null,
         replayed: true,
-        alreadyPaid: existing.paymentStatus === PAYMENT_STATUS.PAID,
       },
     });
   }
