@@ -93,6 +93,7 @@ export function getSessionData(providerOrder, amountInPaise, priced) {
       provider: 'cashfree',
       cashfreeOrderId: providerOrder.order_id || providerOrder.cf_order_id,
       paymentSessionId: providerOrder.payment_session_id,
+      cashfreeEnvironment: getCashfreeEnvironment(),
     };
   }
   

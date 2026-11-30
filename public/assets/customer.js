@@ -357,21 +357,59 @@ AV.customer = (() => {
   }
 
   let cashfreeScript = null;
+  let cashfreeInstance = null;
 
-  function loadCashfree() {
-    if (window.Cashfree) return Promise.resolve(window.Cashfree);
-    if (cashfreeScript) return cashfreeScript;
+  function loadCashfree(environment = 'sandbox') {
+    // If SDK is already loaded and instance exists with correct environment, return it
+    if (cashfreeInstance && cashfreeInstance._environment === environment) {
+      return Promise.resolve(cashfreeInstance);
+    }
+    // If SDK script is already loading, wait for it
+    if (cashfreeScript) {
+      return cashfreeScript.then(instance => {
+        if (instance._environment === environment) return instance;
+        // Environment mismatch - need to reload (unlikely in practice)
+        cashfreeScript = null;
+        return loadCashfree(environment);
+      });
+    }
+
     cashfreeScript = new Promise((resolve, reject) => {
+      // Timeout after 15 seconds
+      const timeout = setTimeout(() => {
+        cashfreeScript = null;
+        reject(new Error('Cashfree SDK load timed out. Check your connection and try again.'));
+      }, 15000);
+
       const s = document.createElement('script');
-      s.src = 'https://sdk.cashfree.com/js/cashfree-sdk/2023-08-01/checkout.js';
+      s.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
       s.async = true;
-      s.onload = () => (window.Cashfree ? resolve(window.Cashfree) : reject(new Error('Cashfree SDK could not be loaded.')));
-      s.onerror = () => reject(new Error('Cashfree SDK could not be loaded. Check your connection and try again.'));
+      s.onload = () => {
+        clearTimeout(timeout);
+        if (window.Cashfree) {
+          try {
+            // Initialize Cashfree v3 SDK with environment
+            const instance = window.Cashfree({ mode: environment });
+            instance._environment = environment;
+            resolve(instance);
+          } catch (err) {
+            reject(new Error('Cashfree SDK initialization failed: ' + err.message));
+          }
+        } else {
+          reject(new Error('Cashfree SDK could not be loaded.'));
+        }
+      };
+      s.onerror = () => {
+        clearTimeout(timeout);
+        reject(new Error('Cashfree SDK could not be loaded. Check your connection and try again.'));
+      };
       document.head.appendChild(s);
     });
+
     cashfreeScript.catch(() => {
       cashfreeScript = null;
     });
+
     return cashfreeScript;
   }
 
@@ -415,12 +453,14 @@ AV.customer = (() => {
      `session` verbatim — payment session id, order id all come from the
      server's own pricing. */
   async function payWithCashfree(session) {
-    const Cashfree = await loadCashfree();
+    const environment = session.cashfreeEnvironment || 'sandbox';
+    const Cashfree = await loadCashfree(environment);
     return new Promise((resolve, reject) => {
       const checkoutOptions = {
         paymentSessionId: session.paymentSessionId,
-        redirect: true, // Use redirect mode for better UX
-        mode: 'embedded', // Use embedded mode for better UX
+        // Use redirect mode (default) - customer is redirected to Cashfree hosted page
+        // For embedded mode, you would set redirect: false and provide a container
+        redirect: true,
       };
 
       Cashfree.checkout(checkoutOptions)
@@ -432,7 +472,7 @@ AV.customer = (() => {
           } else if (response.error) {
             reject(new Error(response.error.message || 'Payment could not be completed.'));
           } else if (response.paymentDetails) {
-            // Embedded mode response
+            // Embedded mode response (if redirect: false)
             resolve({
               payment_id: response.paymentDetails.payment_id,
               order_id: response.paymentDetails.order_id,
