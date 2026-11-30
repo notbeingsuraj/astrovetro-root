@@ -547,6 +547,7 @@ async function payAndConfirm(payload) {
     result = await C.payWithCashfree({
       paymentSessionId: session.paymentSessionId,
       orderId: session.cashfreeOrderId,
+      cashfreeEnvironment: session.cashfreeEnvironment,
     });
   } else {
     result = await C.payWithRazorpay({
