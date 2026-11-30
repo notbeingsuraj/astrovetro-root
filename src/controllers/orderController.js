@@ -207,6 +207,16 @@ async function resolveAddress(userId, body) {
   return parsed;
 }
 
+/* Cashfree requires a valid Indian mobile number. Normalize common user-entered
+   formats (+91, 91, spaces, hyphens and a domestic leading zero) to the
+   ten-digit mobile number expected by the provider. */
+function normalizeCashfreePhone(value) {
+  let digits = String(value || '').replace(/\\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+  return /^[6-9]\\d{9}$/.test(digits) ? digits : '';
+}
+
 const checkoutSchema = z.object({
   paymentMethod: z.enum(Object.values(PAYMENT_METHOD)),
   /* Optional here on purpose: an order belongs to a signed-in account, and that
@@ -457,11 +467,22 @@ export const checkoutSession = asyncHandler(async (req, res) => {
   }
   const amountInPaise = payments.toPaise(priced.total);
 
+  /* The delivery address is the most reliable checkout contact source.
+     Fall back to the account phone only when the customer has not supplied one. */
+  const customerPhone = normalizeCashfreePhone(
+    body.contactPhone || address.phone || req.user.phone
+  );
+  if (!customerPhone) {
+    throw ApiError.badRequest(
+      'Enter a valid 10-digit Indian mobile number (starting with 6-9) for Cashfree payment.'
+    );
+  }
+
   const order = buildOrder({
     orderNumber,
     user: req.user,
     email: body.contactEmail || req.user.email,
-    phone: body.contactPhone || req.user.phone || '',
+    phone: customerPhone,
     address,
     priced,
     paymentMethod: body.paymentMethod === PAYMENT_METHOD.UPI ? PAYMENT_METHOD.UPI : PAYMENT_METHOD.CARD,
@@ -471,7 +492,7 @@ export const checkoutSession = asyncHandler(async (req, res) => {
   const customerDetails = {
     customer_id: req.user._id.toString(),
     customer_email: body.contactEmail || req.user.email,
-    customer_phone: body.contactPhone || req.user.phone || '',
+    customer_phone: customerPhone,
   };
 
   const customerName = req.user.name || 'Customer';
