@@ -160,13 +160,14 @@ app.use(
       directives: {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'", "'unsafe-inline'", 'https://checkout.razorpay.com', 'https://sdk.cashfree.com'],
-        frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com', 'https://sandbox.cashfree.com', 'https://api.cashfree.com'],
+        frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com', 'https://sandbox.cashfree.com', 'https://api.cashfree.com', 'https://sdk.cashfree.com'],
         connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com', 'https://sandbox.cashfree.com', 'https://api.cashfree.com'],
         imgSrc: ["'self'", 'data:', 'https:'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         objectSrc: ["'none'"],
         frameAncestors: ["'self'"],
+        formAction: ["'self'", 'https://sandbox.cashfree.com', 'https://api.cashfree.com'],
       },
     },
     /* The Vercel deployment terminates TLS itself; HSTS is set at the edge. */
