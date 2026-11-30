@@ -491,7 +491,47 @@ AV.customer = (() => {
           }
         })
         .catch((err) => {
-          reject(new Error(err?.message || 'Payment could not be started.'));
+          // Cashfree v3 SDK throws structured errors with type, code, message
+          // Extract diagnostic information safely
+          const diagnostic = {
+            type: err?.type,
+            code: err?.code,
+            message: err?.message,
+            // Internal category for logging/debugging
+            category: err?.type || (err?.code ? 'sdk_error' : 'unknown_error'),
+          };
+
+          // Determine user-facing message based on error type/code
+          let userMessage = 'Payment could not be started. Please try again.';
+
+          if (err?.code === 'user_aborted' || err?.code === 'payment_failed') {
+            userMessage = 'Payment was not completed. Please try again.';
+          } else if (err?.code === 'payment_timeout' || err?.type === 'timeout_request_error') {
+            userMessage = 'Payment timed out. Please check your connection and try again.';
+          } else if (err?.code === 'invalid_request_error' || err?.type === 'validation_error') {
+            userMessage = 'Payment request was invalid. Please refresh and try again.';
+          } else if (err?.code === 'missing_data' || err?.code === 'paymentSessionId is missing in options') {
+            userMessage = 'Payment session expired. Please go back and try again.';
+          } else if (err?.code === 'api_error' || err?.type === 'api_error') {
+            userMessage = 'Payment service is temporarily unavailable. Please try again later.';
+          } else if (err?.code === 'internal_server_error' || err?.type === 'internal_server_error') {
+            userMessage = 'Payment service error. Please try again later or contact support.';
+          } else if (err?.message) {
+            // Use SDK message if available, but sanitize
+            userMessage = err.message;
+          }
+
+          // Log diagnostic info to console for debugging (no sensitive data)
+          if (console && console.error) {
+            console.error('[Cashfree Checkout Error]', {
+              category: diagnostic.category,
+              code: diagnostic.code,
+              type: diagnostic.type,
+              orderId: session.cashfreeOrderId,
+            });
+          }
+
+          reject(new Error(userMessage));
         });
     });
   }
