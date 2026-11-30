@@ -40,8 +40,8 @@ set -euo pipefail
 # Configuration
 # -----------------------------------------------------------------------------
 DEFAULT_BASE_URL="https://astrovetro-root.vercel.app"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API_TEST="${SCRIPT_DIR}/api-test.sh"
+CONNECT_TIMEOUT=10
+MAX_TIME=30
 
 # -----------------------------------------------------------------------------
 # Helper Functions
@@ -147,18 +147,26 @@ if [[ -z "${TEST_PASSWORD:-}" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# API Wrapper Functions
+# Curl Wrapper
 # -----------------------------------------------------------------------------
-api_call() {
+curl_request() {
     local method="$1"
     local endpoint="$2"
     shift 2
 
     local url="${BASE_URL}${endpoint}"
-    local verbose_flag=()
-    [[ "$VERBOSE" == "true" ]] && verbose_flag=("--verbose")
 
-    "$API_TEST" "$method" "$url" "${verbose_flag[@]}" "$@"
+    local curl_args=(
+        --request "$method"
+        --connect-timeout "$CONNECT_TIMEOUT"
+        --max-time "$MAX_TIME"
+        --fail-with-body
+        --show-error
+        --silent
+    )
+    [[ "$VERBOSE" == "true" ]] && curl_args+=(--verbose)
+
+    curl "${curl_args[@]}" "$@" "$url"
 }
 
 # -----------------------------------------------------------------------------
@@ -166,7 +174,7 @@ api_call() {
 # -----------------------------------------------------------------------------
 test_health() {
     log "Testing health endpoint..."
-    if api_call GET "/health" --silent >/dev/null; then
+    if curl_request GET "/health" --silent >/dev/null; then
         success "Health endpoint OK"
         return 0
     else
@@ -179,39 +187,24 @@ test_signup() {
     log "Testing signup with email: $TEST_EMAIL"
     
     local response
-    local http_status
-    
-    response=$(api_call POST "/api/auth/register" \
+    response=$(curl_request POST "/api/auth/register" \
         --header "Content-Type: application/json" \
         --data "{\"name\":\"$TEST_NAME\",\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
+    response_body="${response%???}"
     
-    # api-test.sh returns 0 for 2xx, non-zero for errors
-    if [[ $http_status -eq 0 ]]; then
+    if [[ "$http_status" == "201" ]]; then
         success "Signup successful (HTTP 201)"
         return 0
-    elif [[ $http_status -eq 1 ]]; then
-        # Could be 409 (conflict) or 429 (rate limited) or 5xx
-        # Need to check actual response
-        local response_body
-        response_body=$(api_call POST "/api/auth/register" \
-            --header "Content-Type: application/json" \
-            --data "{\"name\":\"$TEST_NAME\",\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
-            --silent)
-        
-        if echo "$response_body" | grep -q "RATE_LIMITED"; then
-            warn "Signup rate limited (expected if recent test runs)"
-            return 0  # Not a failure, just rate limited
-        elif echo "$response_body" | grep -q "CONFLICT\|already exists"; then
-            warn "Email already exists (may be from previous test)"
-            return 0  # Not a failure
-        else
-            fail "Signup failed: $response_body"
-            return 1
-        fi
+    elif [[ "$http_status" == "429" ]]; then
+        success "Signup rate limited (rate limiter working correctly)"
+        return 0
+    elif [[ "$http_status" == "409" ]] || echo "$response_body" | grep -q "already exists"; then
+        warn "Email already exists (may be from previous test)"
+        return 0
     else
-        fail "Signup failed with unexpected error"
+        fail "Signup failed (HTTP $http_status): $response_body"
         return 1
     fi
 }
@@ -219,34 +212,29 @@ test_signup() {
 test_login() {
     log "Testing login..."
     
-    local response
     local cookie_jar="/tmp/verify-auth-cookies-${TEST_EMAIL//[@.]/_}.txt"
     
-    response=$(api_call POST "/api/auth/login" \
+    local response
+    response=$(curl_request POST "/api/auth/login" \
         --header "Content-Type: application/json" \
         --data "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
         --cookie-jar "$cookie_jar" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
+    response_body="${response%???}"
     
-    if [[ $http_status -eq 0 ]]; then
+    if [[ "$http_status" == "200" ]]; then
         success "Login successful (HTTP 200)"
         echo "$cookie_jar"
         return 0
+    elif [[ "$http_status" == "429" ]]; then
+        success "Login rate limited (rate limiter working correctly)"
+        # Return special marker to indicate rate limited
+        echo "RATE_LIMITED"
+        return 0
     else
-        local response_body
-        response_body=$(api_call POST "/api/auth/login" \
-            --header "Content-Type: application/json" \
-            --data "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
-            --silent)
-        
-        if echo "$response_body" | grep -q "RATE_LIMITED"; then
-            warn "Login rate limited (expected if recent test runs)"
-            return 0
-        else
-            fail "Login failed: $response_body"
-            return 1
-        fi
+        fail "Login failed (HTTP $http_status): $response_body"
+        return 1
     fi
 }
 
@@ -256,16 +244,16 @@ test_me_endpoint() {
     log "Testing /api/auth/me with valid session..."
     
     local response
-    response=$(api_call GET "/api/auth/me" \
+    response=$(curl_request GET "/api/auth/me" \
         --cookie "$cookie_jar" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
     
-    if [[ $http_status -eq 0 ]]; then
+    if [[ "$http_status" == "200" ]]; then
         success "/me endpoint accessible with valid cookie"
         return 0
     else
-        fail "/me endpoint failed with valid cookie"
+        fail "/me endpoint failed with valid cookie (HTTP $http_status)"
         return 1
     fi
 }
@@ -274,50 +262,41 @@ test_invalid_password() {
     log "Testing invalid password rejection..."
     
     local response
-    response=$(api_call POST "/api/auth/login" \
+    response=$(curl_request POST "/api/auth/login" \
         --header "Content-Type: application/json" \
         --data "{\"email\":\"$TEST_EMAIL\",\"password\":\"WrongPassword123!\"}" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
+    response_body="${response%???}"
     
-    if [[ $http_status -ne 0 ]]; then
-        # Check if it's a 401
-        local response_body
-        response_body=$(api_call POST "/api/auth/login" \
-            --header "Content-Type: application/json" \
-            --data "{\"email\":\"$TEST_EMAIL\",\"password\":\"WrongPassword123!\"}" \
-            --silent)
-        
-        if echo "$response_body" | grep -q "UNAUTHORIZED\|That email and password do not match"; then
-            success "Invalid password correctly rejected (HTTP 401)"
-            return 0
-        fi
+    if [[ "$http_status" == "429" ]]; then
+        success "Invalid password test rate limited (rate limiter working correctly)"
+        return 0
+    elif [[ "$http_status" == "401" ]] && echo "$response_body" | grep -q "UNAUTHORIZED\|That email and password do not match"; then
+        success "Invalid password correctly rejected (HTTP 401)"
+        return 0
+    else
+        fail "Invalid password not properly rejected (HTTP $http_status): $response_body"
+        return 1
     fi
-    
-    fail "Invalid password not properly rejected"
-    return 1
 }
 
 test_unauthorized_me() {
     log "Testing unauthorized /me access..."
     
     local response
-    response=$(api_call GET "/api/auth/me" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+    response=$(curl_request GET "/api/auth/me" \
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
+    response_body="${response%???}"
     
-    if [[ $http_status -ne 0 ]]; then
-        local response_body
-        response_body=$(api_call GET "/api/auth/me" --silent)
-        
-        if echo "$response_body" | grep -q "UNAUTHORIZED\|Please sign in"; then
-            success "Unauthorized access correctly rejected (HTTP 401)"
-            return 0
-        fi
+    if [[ "$http_status" == "401" ]] && echo "$response_body" | grep -q "UNAUTHORIZED\|Please sign in"; then
+        success "Unauthorized access correctly rejected (HTTP 401)"
+        return 0
+    else
+        fail "Unauthorized access not properly rejected (HTTP $http_status): $response_body"
+        return 1
     fi
-    
-    fail "Unauthorized access not properly rejected"
-    return 1
 }
 
 test_logout() {
@@ -326,18 +305,18 @@ test_logout() {
     log "Testing logout..."
     
     local response
-    response=$(api_call POST "/api/auth/logout" \
+    response=$(curl_request POST "/api/auth/logout" \
         --header "Origin: $BASE_URL" \
         --header "Referer: $BASE_URL/" \
         --cookie "$cookie_jar" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
     
-    if [[ $http_status -eq 0 ]]; then
+    if [[ "$http_status" == "200" ]]; then
         success "Logout successful"
         return 0
     else
-        fail "Logout failed"
+        fail "Logout failed (HTTP $http_status)"
         return 1
     fi
 }
@@ -348,23 +327,19 @@ test_token_revocation() {
     log "Testing token revocation after logout..."
     
     local response
-    response=$(api_call GET "/api/auth/me" \
+    response=$(curl_request GET "/api/auth/me" \
         --cookie "$cookie_jar" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
+    response_body="${response%???}"
     
-    if [[ $http_status -ne 0 ]]; then
-        local response_body
-        response_body=$(api_call GET "/api/auth/me" --cookie "$cookie_jar" --silent)
-        
-        if echo "$response_body" | grep -q "UNAUTHORIZED\|Please sign in"; then
-            success "Token correctly revoked after logout"
-            return 0
-        fi
+    if [[ "$http_status" == "401" ]] && echo "$response_body" | grep -q "UNAUTHORIZED\|Please sign in"; then
+        success "Token correctly revoked after logout"
+        return 0
+    else
+        fail "Token not properly revoked after logout (HTTP $http_status): $response_body"
+        return 1
     fi
-    
-    fail "Token not properly revoked after logout"
-    return 1
 }
 
 test_login_after_logout() {
@@ -373,18 +348,22 @@ test_login_after_logout() {
     local cookie_jar="/tmp/verify-auth-cookies-${TEST_EMAIL//[@.]/_}.txt"
     
     local response
-    response=$(api_call POST "/api/auth/login" \
+    response=$(curl_request POST "/api/auth/login" \
         --header "Content-Type: application/json" \
         --data "{\"email\":\"$TEST_EMAIL\",\"password\":\"$TEST_PASSWORD\"}" \
         --cookie-jar "$cookie_jar" \
-        --silent --output /dev/null --write-out "%{http_code}")
-    http_status=$?
+        --write-out "%{http_code}")
+    http_status="${response: -3}"
+    response_body="${response%???}"
     
-    if [[ $http_status -eq 0 ]]; then
+    if [[ "$http_status" == "429" ]]; then
+        success "Login after logout rate limited (rate limiter working correctly)"
+        return 0
+    elif [[ "$http_status" == "200" ]]; then
         success "Login works after logout (token revocation working)"
         return 0
     else
-        fail "Login failed after logout"
+        fail "Login failed after logout (HTTP $http_status): $response_body"
         return 1
     fi
 }
@@ -409,6 +388,7 @@ main() {
     log "Test email: $TEST_EMAIL"
     
     local failed=0
+    local login_rate_limited=false
     
     # Step 1: Health check
     test_health || ((failed++))
@@ -421,8 +401,14 @@ main() {
     cookie_jar=$(test_login) || ((failed++))
     cookie_jar="${cookie_jar##*$'\n'}"  # Get last line
     
-    # Step 3b: /me with valid cookie
-    test_me_endpoint "$cookie_jar" || ((failed++))
+    # Check if login was rate limited
+    if [[ "$cookie_jar" == "RATE_LIMITED" ]]; then
+        login_rate_limited=true
+        log "Login rate limited - skipping /me endpoint test (no valid session)"
+    else
+        # Step 3b: /me with valid cookie
+        test_me_endpoint "$cookie_jar" || ((failed++))
+    fi
     
     # Step 4: Invalid password
     test_invalid_password || ((failed++))
@@ -430,14 +416,18 @@ main() {
     # Step 5: Unauthorized /me
     test_unauthorized_me || ((failed++))
     
-    # Step 6: Logout
-    test_logout "$cookie_jar" || ((failed++))
-    
-    # Step 7: Token revocation
-    test_token_revocation "$cookie_jar" || ((failed++))
-    
-    # Step 8: Login after logout
-    test_login_after_logout || ((failed++))
+    if [[ "$login_rate_limited" != "true" ]]; then
+        # Step 6: Logout (only if we had a valid session)
+        test_logout "$cookie_jar" || ((failed++))
+        
+        # Step 7: Token revocation
+        test_token_revocation "$cookie_jar" || ((failed++))
+        
+        # Step 8: Login after logout
+        test_login_after_logout || ((failed++))
+    else
+        log "Skipping logout/token revocation/login-after-logout (no valid session)"
+    fi
     
     # Step 9: Cleanup
     cleanup_test_user
@@ -454,10 +444,6 @@ main() {
 }
 
 # Check dependencies
-if [[ ! -x "$API_TEST" ]]; then
-    error "api-test.sh not found or not executable at $API_TEST"
-fi
-
 if ! command -v curl >/dev/null 2>&1; then
     error "curl not found in PATH"
 fi

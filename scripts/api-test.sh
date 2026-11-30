@@ -105,7 +105,7 @@ if [[ $# -lt 2 ]]; then
     usage
 fi
 
-METHOD="${1^^}"  # Uppercase
+METHOD=$(echo "${1}" | tr '[:lower:]' '[:upper:]')  # Uppercase (POSIX compatible)
 URL="$2"
 shift 2
 
@@ -123,6 +123,9 @@ OUTPUT_FILE=""
 SILENT=false
 VERBOSE=false
 EXPLICIT_METHOD=true
+
+# Disable unbound variable check for arrays
+set +u
 
 # Parse remaining arguments
 while [[ $# -gt 0 ]]; do
@@ -242,10 +245,11 @@ if [[ -n "$OUTPUT_FILE" ]]; then
     HTTP_STATUS=$(curl "${CURL_ARGS[@]}" --write-out "%{http_code}" 2>/dev/null || echo "000")
 else
     # Capture body to variable
-    RESPONSE_BODY=$(curl "${CURL_ARGS[@]}" --write-out "\n%{http_code}" 2>/dev/null || echo -e "\n000")
-    # Extract status from last line
-    HTTP_STATUS=$(echo "$RESPONSE_BODY" | tail -n1)
-    RESPONSE_BODY=$(echo "$RESPONSE_BODY" | head -n -1)
+    curl_output=$(curl "${CURL_ARGS[@]}" --write-out "\n%{http_code}" 2>/dev/null || echo -e "\n000")
+    # Extract status from last line (POSIX compatible)
+    HTTP_STATUS=$(echo "$curl_output" | tail -n1)
+    # Remove last line (POSIX compatible)
+    RESPONSE_BODY=$(echo "$curl_output" | sed '$d')
 fi
 
 # -----------------------------------------------------------------------------
