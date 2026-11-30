@@ -60,14 +60,15 @@ function cashfree() {
     const environment = env.cashfree.env === 'production' 
       ? CFEnvironment.PRODUCTION 
       : CFEnvironment.SANDBOX;
-    // Use the API version from config, fallback to SDK default
-    const apiVersion = env.cashfree.apiVersion || '2023-08-01';
-    client = new Cashfree({
+    // Cashfree SDK v6 constructor takes positional arguments:
+    // (environment, clientId, clientSecret, partnerKey?, clientSignature?, partnerMerchantId?, enableErrorAnalytics?, axios?)
+    client = new Cashfree(
       environment,
-      clientId: env.cashfree.clientId,
-      clientSecret: env.cashfree.clientSecret,
-      apiVersion: apiVersion
-    });
+      env.cashfree.clientId,
+      env.cashfree.clientSecret
+    );
+    // Set API version on the client instance (not in constructor)
+    client.XApiVersion = env.cashfree.apiVersion || '2023-08-01';
   }
   return client;
 }
@@ -94,26 +95,25 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
     throw ApiError.badRequest('Customer phone number is required for Cashfree payment. Please provide a valid phone number.');
   }
 
-  return cf.PGCreateOrder(
-    env.cashfree.apiVersion || '2023-08-01',
-    {
-      order_id: receipt,
-      order_amount: orderAmount,
-      order_currency: 'INR',
-      order_note: notes.orderNote || 'Astro Vetro order',
-      customer_details: customerDetails || {
-        customer_id: notes.userId || 'guest',
-        customer_name: customerName,
-        customer_email: notes.email || '',
-        customer_phone: customerPhone,
-      },
-      order_meta: {
-        return_url: notes.returnUrl || `${env.frontendUrl}/orders/${receipt}?payment=done`,
-        notify_url: notes.notifyUrl || `${env.frontendUrl}/api/webhooks/cashfree`,
-        payment_methods: 'cc,dc,nb,upi,wallet',
-      },
-    }
-  );
+  // PGCreateOrder expects the order object as the FIRST argument.
+  // API version is read from client.XApiVersion (set during client initialization).
+  return cf.PGCreateOrder({
+    order_id: receipt,
+    order_amount: orderAmount,
+    order_currency: 'INR',
+    order_note: notes.orderNote || 'Astro Vetro order',
+    customer_details: customerDetails || {
+      customer_id: notes.userId || 'guest',
+      customer_name: customerName,
+      customer_email: notes.email || '',
+      customer_phone: customerPhone,
+    },
+    order_meta: {
+      return_url: notes.returnUrl || `${env.frontendUrl}/orders/${receipt}?payment=done`,
+      notify_url: notes.notifyUrl || `${env.frontendUrl}/api/webhooks/cashfree`,
+      payment_methods: 'cc,dc,nb,upi,wallet',
+    },
+  });
 }
 
 /**
