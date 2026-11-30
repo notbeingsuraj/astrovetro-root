@@ -64,6 +64,17 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check for prohibited vercel curl patterns
+        run: |
+          if grep -r "vercel curl" --include="*.sh" --include="*.mjs" --include="*.yml" --include="*.yaml" . 2>/dev/null | grep -v node_modules | grep -v ".md:"; then
+            echo "ERROR: Found prohibited 'vercel curl' usage in executable files"
+            exit 1
+          fi
+          if grep -r "curl -X -H" --include="*.sh" --include="*.mjs" --include="*.yml" --include="*.yaml" . 2>/dev/null | grep -v node_modules | grep -v ".md:"; then
+            echo "ERROR: Found prohibited 'curl -X -H' malformed pattern"
+            exit 1
+          fi
+
   cashfree-integration:
     name: Cashfree Sandbox Integration
     runs-on: ubuntu-latest
