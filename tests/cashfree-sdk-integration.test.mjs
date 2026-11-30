@@ -70,7 +70,7 @@ describe('Cashfree SDK Integration - Unit Tests', () => {
       order_meta: {
         return_url: 'https://example.com/return',
         notify_url: 'https://example.com/webhook',
-        payment_methods: 'cc,dc,nb,upi,wallet',
+        payment_methods: 'cc,dc,upi',
       },
     };
     

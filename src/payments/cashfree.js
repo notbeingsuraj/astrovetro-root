@@ -111,7 +111,7 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
     order_meta: {
       return_url: notes.returnUrl || `${env.frontendUrl}/orders/${receipt}?payment=done`,
       notify_url: notes.notifyUrl || `${env.frontendUrl}/api/webhooks/cashfree`,
-      payment_methods: 'cc,dc,nb,upi,wallet',
+      payment_methods: 'cc,dc,upi',
     },
   });
 }
