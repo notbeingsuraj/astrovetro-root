@@ -491,9 +491,10 @@ AV.customer = (() => {
       Cashfree.checkout(checkoutOptions)
         .then((response) => {
           if (response.redirect) {
-            // In redirect mode, we don't get a direct response
-            // The page will redirect to the return URL
-            resolve({ dismissed: true });
+            // In redirect mode, the SDK initiates a redirect to Cashfree hosted page.
+            // The promise resolves before the actual redirect. This is NOT a cancellation.
+            // Resolve with a special flag so the caller knows not to show "cancelled" message.
+            resolve({ redirecting: true });
           } else if (response.error) {
             reject(new Error(response.error.message || 'Payment could not be completed.'));
           } else if (response.paymentDetails) {
@@ -505,6 +506,7 @@ AV.customer = (() => {
               payment_status: response.paymentDetails.payment_status,
             });
           } else {
+            // No redirect, no error, no payment details - treat as dismissed
             resolve({ dismissed: true });
           }
         })

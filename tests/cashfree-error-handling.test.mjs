@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const customerJs = readFileSync(resolve('/Users/surajkumar/Desktop/Astrovetro-production/public/assets/customer.js'), 'utf-8');
+const checkoutHtml = readFileSync(resolve('/Users/surajkumar/Desktop/Astrovetro-production/public/checkout.html'), 'utf-8');
 
 describe('Cashfree Error Handling', () => {
   it('handles Cashfree SDK structured errors with type and code', () => {
@@ -181,6 +182,44 @@ describe('Cashfree Integration - Security', () => {
     assert.ok(
       orderControllerJs.includes('idempotencyKey'),
       'Should use idempotency key for payment confirmation'
+    );
+  });
+
+  it('distinguishes redirecting from dismissed in payWithCashfree', () => {
+    // The payWithCashfree function should return {redirecting: true} for redirect mode,
+    // not {dismissed: true}, so that payAndConfirm doesn't show "Payment cancelled"
+    assert.ok(
+      customerJs.includes('if (response.redirect)') && customerJs.includes('redirecting: true'),
+      'Should return redirecting: true for redirect mode'
+    );
+    // Verify that the code path for response.redirect returns redirecting: true, not dismissed: true
+    // Use a larger substring (500 chars) to capture the full if block including comments
+    const redirectIndex = customerJs.indexOf('if (response.redirect)');
+    const redirectSection = customerJs.substring(redirectIndex, redirectIndex + 500);
+    assert.ok(
+      redirectSection.includes('redirecting: true'),
+      'Should return redirecting: true for redirect mode'
+    );
+    // Check that the redirect block doesn't contain dismissed: true
+    const nextIfIndex = customerJs.indexOf('else if', redirectIndex);
+    const redirectBlock = customerJs.substring(redirectIndex, nextIfIndex !== -1 ? nextIfIndex : redirectIndex + 500);
+    assert.ok(
+      !redirectBlock.includes('dismissed: true'),
+      'Should not return dismissed: true for redirect mode'
+    );
+  });
+
+  it('payAndConfirm handles redirecting without showing cancelled message', () => {
+    assert.ok(
+      checkoutHtml.includes('result?.redirecting') && checkoutHtml.includes('return'),
+      'payAndConfirm should check for redirecting and return early'
+    );
+    // redirecting check should come before dismissed check
+    const redirectingIndex = checkoutHtml.indexOf('result?.redirecting');
+    const dismissedIndex = checkoutHtml.indexOf('result?.dismissed');
+    assert.ok(
+      redirectingIndex !== -1 && dismissedIndex !== -1 && redirectingIndex < dismissedIndex,
+      'Should check redirecting before dismissed'
     );
   });
 });

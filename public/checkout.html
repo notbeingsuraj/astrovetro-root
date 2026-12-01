@@ -558,6 +558,11 @@ async function payAndConfirm(payload) {
 
   /* The dialog was closed without paying. The order exists in PENDING and the
      bag is untouched; the customer can pay or remove it later. Not an error. */
+  if (result?.redirecting) {
+    // Redirect to Cashfree is in progress. Do not show any message.
+    // The page will redirect to Cashfree hosted checkout.
+    return;
+  }
   if (result?.dismissed) {
     C.say(statusEl(AV.qs('#placeWrap')), 'Payment was cancelled. Nothing has been charged and your bag is untouched.', false);
     AV.toast('Payment cancelled.', 'err');
