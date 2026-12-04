@@ -375,7 +375,7 @@ export const checkoutCod = asyncHandler(async (req, res) => {
 
   await order.save();
 
-  // Use settlement service for inventory commitment
+  // Use settlement service for inventory commitment - claim the processing token
   const processingClaim = await settlement.claimInventoryProcessing(order._id);
   if (!processingClaim) {
     throw ApiError.conflict('Inventory commitment already in progress');
@@ -384,15 +384,19 @@ export const checkoutCod = asyncHandler(async (req, res) => {
   const processingToken = processingClaim.inventoryProcessingToken;
 
   try {
-    await settlement.commitAndFinalizeInventory(order);
+    // Use the settlement service which will use the processingClaim's token
+    await settlement.commitAndFinalizeInventory(processingClaim);
   } catch (err) {
     await settlement.releaseInventoryProcessingClaim(order._id, processingToken).catch(() => {});
     if (err instanceof ApiError) throw err;
     throw ApiError.internal(`Checkout failed: ${err.message}`);
   }
 
-  // Reload order for response
+  // Reload order for response - verify inventory is COMMITTED
   const finalOrder = await Order.findById(order._id);
+  if (finalOrder.inventoryState !== 'committed') {
+    throw ApiError.internal('Inventory commitment failed');
+  }
   return res.status(201).json({ success: true, data: { order: finalOrder.toPublic() } });
 });
 
@@ -542,11 +546,37 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     // Could be already settled (webhook beat us) or not found
     const existing = await Order.findOne({ orderNumber, user: req.user._id });
     if (existing?.paymentStatus === PAYMENT_STATUS.PAID) {
-      await cartService.clearCart(existing.user);
-      return res.json({
-        success: true,
-        data: { alreadySettled: true, orderNumber: existing.orderNumber },
-      });
+      // Already paid - check inventory state before clearing cart
+      if (existing.inventoryState === 'committed') {
+        await cartService.clearCart(existing.user);
+        return res.json({
+          success: true,
+          data: { alreadySettled: true, orderNumber: existing.orderNumber },
+        });
+      } else if (existing.inventoryState === 'processing') {
+        return res.json({ success: true, data: { orderNumber, redirect: `/orders/${orderNumber}` } });
+      } else {
+        // Payment marked paid but inventory not committed - process it
+        const result = await settlement.settleOrder({
+          providerOrderId: existing.payment.providerOrderId,
+          providerPaymentId: existing.payment.providerPaymentId,
+          paymentAmount: existing.payment.amount,
+          paymentTime: existing.payment.paidAt || new Date().toISOString(),
+          order: existing,
+        });
+        switch (result.outcome) {
+          case 'SETTLED':
+          case 'ALREADY_SETTLED':
+            await cartService.clearCart(existing.user);
+            return res.json({ success: true, data: { orderNumber, redirect: `/orders/${orderNumber}` } });
+          case 'ALREADY_PROCESSING':
+            return res.json({ success: true, data: { orderNumber, redirect: `/orders/${orderNumber}` } });
+          case 'INVENTORY_FAILED':
+            throw ApiError.conflict('Order paid but inventory could not be committed. Please contact support.');
+          default:
+            throw ApiError.internal('Unknown settlement outcome.');
+        }
+      }
     }
     throw ApiError.notFound('Order not found or already processed.');
   }
@@ -557,8 +587,11 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Invalid payment signature.');
   }
 
-  // Fetch payment from provider to confirm
-  const providerPayment = await payments.fetchPayment(order.payment.providerOrderId, order.payment.providerPaymentId);
+  // Fetch payment from provider to confirm - use object format
+  const providerPayment = await payments.fetchPayment({
+    providerOrderId: order.payment.providerOrderId,
+    providerPaymentId: order.payment.providerPaymentId,
+  });
   if (!providerPayment) {
     throw ApiError.conflict('Payment not found at provider. Please try again or contact support.');
   }

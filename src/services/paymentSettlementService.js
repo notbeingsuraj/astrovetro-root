@@ -63,6 +63,8 @@ async function writeSaleMovement({ product, quantity, balanceBefore, balanceAfte
 /**
  * Commit inventory for an order - decrement stock and write ledger entries.
  * Returns array of applied changes for potential rollback.
+ * Each decrement is immediately followed by ledger creation; if ledger fails,
+ * the stock change is rolled back.
  */
 async function commitInventory(order) {
   const applied = [];
@@ -83,22 +85,20 @@ async function commitInventory(order) {
         throw new Error(`Insufficient stock for ${item.name}`);
       }
 
-      await StockMovement.create({
-        product: product._id,
-        sku: product.sku,
-        productName: product.name,
-        type: 'sale',
-        quantity: -item.quantity,
+      // Record the applied decrement immediately so it can be compensated if ledger fails
+      applied.push({ product: item.product, quantity: item.quantity });
+
+      // Write ledger entry - if this fails, the applied decrement will be rolled back
+      await writeSaleMovement({
+        product: beforeDoc,
+        quantity: item.quantity,
         balanceBefore: beforeDoc.stock,
         balanceAfter: beforeDoc.stock - item.quantity,
-        reason: `Sold on order ${order.orderNumber}`,
-        reference: order.orderNumber,
-        actor: { userId: order.user, email: 'checkout', role: 'customer' },
+        order,
       });
-
-      applied.push({ product: item.product, quantity: item.quantity });
     }
   } catch (err) {
+    // Rollback in reverse order
     for (const change of applied.reverse()) {
       await Product.updateOne({ _id: change.product }, { $inc: { stock: change.quantity } }).catch(() => {});
     }
@@ -253,6 +253,7 @@ async function rollbackInventoryState(orderId) {
 /**
  * Commit inventory and finalize - the core settlement workflow.
  * Returns { outcome, order, error }.
+ * Cart is ONLY cleared AFTER successful finalization.
  */
 async function commitAndFinalizeInventory(order) {
   const processingToken = order.inventoryProcessingToken;
@@ -262,7 +263,6 @@ async function commitAndFinalizeInventory(order) {
 
   try {
     await commitInventory(order);
-    await cartService.clearCart(order.user);
   } catch (err) {
     await releaseInventoryProcessingClaim(order._id, processingToken).catch(() => {});
     return { outcome: 'INVENTORY_FAILED', error: err };
@@ -272,6 +272,9 @@ async function commitAndFinalizeInventory(order) {
   if (!finalized) {
     return { outcome: 'INVENTORY_FAILED', error: new Error('Inventory finalization failed') };
   }
+
+  // ONLY clear cart AFTER successful finalization
+  await cartService.clearCart(order.user);
 
   return { outcome: 'SETTLED', order };
 }
@@ -312,7 +315,7 @@ export async function settleOrder({ providerOrderId, providerPaymentId, paymentA
   if (order.paymentStatus !== 'paid') {
     const claimedOrder = await claimSettlement(
       providerOrderId, 
-      order.payment.providerOrderId, // use stored providerOrderId for claim
+      providerPaymentId, // CORRECTED: use providerPaymentId, not providerOrderId
       paymentAmount, 
       paymentTime
     );

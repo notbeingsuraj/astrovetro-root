@@ -164,9 +164,14 @@ export function verifyWebhookSignature(rawBody, signature, timestamp) {
 export async function fetchPayment({ providerOrderId, providerPaymentId }) {
   try {
     const cf = cashfree();
-    const paymentsList = await cf.PGOrderFetchPayments(providerOrderId);
+    const response = await cf.PGOrderFetchPayments(providerOrderId);
+    
+    // Cashfree SDK returns Axios response; actual payment list is in response.data
+    const paymentsList = response?.data;
     if (!paymentsList || !Array.isArray(paymentsList)) return null;
-    return paymentsList.find(p => p.payment_id === providerPaymentId) || null;
+    
+    const payment = paymentsList.find(p => p.cf_payment_id === providerPaymentId || p.payment_id === providerPaymentId);
+    return payment || null;
   } catch {
     return null;
   }
