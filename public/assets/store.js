@@ -768,7 +768,8 @@ window.AV = window.AV || {};
     /* Sold out if the catalogue says so, or if it reports a stock count of
        zero. Checking availability alone let a piece with stock 0 render an
        enabled "Add to cart" button. */
-    const stock = Number(p.stock);
+    /* Treat null/undefined stock as unknown (not zero) — only explicit 0 is sold out. */
+    const stock = p.stock != null ? Number(p.stock) : NaN;
     const inStock = p.availability !== false && !(Number.isFinite(stock) && stock <= 0);
     const img = p.images?.[0];
     /* data-product-id carries the catalogue id so a signed-in customer's bag is
