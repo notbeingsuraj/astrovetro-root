@@ -587,10 +587,16 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Invalid payment signature.');
   }
 
+  // Extract provider payment ID from browser callback (Cashfree returns paymentId/payment_id)
+  const providerPaymentId = req.body.paymentId || req.body.payment_id;
+  if (!providerPaymentId) {
+    throw ApiError.badRequest('Missing payment ID in callback.');
+  }
+
   // Fetch payment from provider to confirm - use object format
   const providerPayment = await payments.fetchPayment({
     providerOrderId: order.payment.providerOrderId,
-    providerPaymentId: order.payment.providerPaymentId,
+    providerPaymentId,
   });
   if (!providerPayment) {
     throw ApiError.conflict('Payment not found at provider. Please try again or contact support.');

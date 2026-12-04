@@ -204,10 +204,13 @@ export function normalizeWebhookEvent(event, providerName) {
   if (providerName === 'cashfree') {
     const payment = event?.data?.payment;
     if (!payment) return null;
+    // Cashfree uses cf_payment_id for payment ID in webhook payload
+    const providerPaymentId = payment.cf_payment_id || payment.payment_id;
+    if (!providerPaymentId) return null;
     return {
       provider: 'cashfree',
       providerOrderId: payment.order_id,
-      providerPaymentId: payment.payment_id,
+      providerPaymentId,
       paymentStatus: payment.payment_status,
       paymentAmount: Math.round(Number(payment.payment_amount) * 100),
       paymentCurrency: payment.payment_currency,
