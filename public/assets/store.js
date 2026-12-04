@@ -102,13 +102,6 @@ window.AV = window.AV || {};
         return `<a href="${href}"${on ? ' class="on"' : ''}>${label}</a>`;
       })
       .join('');
-    /* The backend returns `name`, so the initial is taken from whichever field
-       is present. A stale cached user must not decide the header's appearance —
-       this re-renders on the auth channel once the real session is known.
-       It now only names the control in its title; the glyph is the same
-       outline account icon either way, so signing in does not change the
-       shape of the header row. */
-    const initial = AV.user?.name?.[0] ?? AV.user?.email?.[0] ?? null;
     /* .header-inner carries the same max-width and padding as the page body,
        so the logo starts on the same vertical line as every page heading. */
     // Use text-based wordmark for homepage header, graphical logo (white variant) for other pages
@@ -116,7 +109,6 @@ window.AV = window.AV || {};
     const logoHTML = isHomepage
       ? BRAND.textWordmark()
       : BRAND.logo('wordmarkWhite', 'desktop');
-      .join('');
     /* The backend returns `name`, so the initial is taken from whichever field
        is present. A stale cached user must not decide the header's appearance —
        this re-renders on the auth channel once the real session is known.
@@ -124,13 +116,6 @@ window.AV = window.AV || {};
        outline account icon either way, so signing in does not change the
        shape of the header row. */
     const initial = AV.user?.name?.[0] ?? AV.user?.email?.[0] ?? null;
-    /* .header-inner carries the same max-width and padding as the page body,
-       so the logo starts on the same vertical line as every page heading. */
-    // Use text-based wordmark for homepage header, graphical logo (white variant) for other pages
-    const isHomepage = page('home.html') || page('index.html');
-    const logoHTML = isHomepage
-      ? BRAND.textWordmark()
-      : BRAND.logo('wordmarkWhite', 'desktop');
     return `
 <div class="header-inner">
 <a href="/home.html" class="logo" aria-label="Astro Vetro — Home">${logoHTML}</a>
