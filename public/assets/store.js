@@ -104,9 +104,9 @@ window.AV = window.AV || {};
       .join('');
     /* .header-inner carries the same max-width and padding as the page body,
        so the logo starts on the same vertical line as every page heading. */
-    // Use text-based wordmark for homepage header, graphical logo (white variant) for other pages
-    const isHomepage = page('home.html') || page('index.html');
-    const logoHTML = isHomepage
+    // Use text-based wordmark on mobile (phone view), graphical logo on desktop
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    const logoHTML = isMobile
       ? BRAND.textWordmark()
       : BRAND.logo('wordmarkWhite', 'desktop');
     /* The backend returns `name`, so the initial is taken from whichever field
