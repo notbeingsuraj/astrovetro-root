@@ -132,18 +132,26 @@ app.disable('x-powered-by');
    - 'linklocal'    : trust link-local addresses only
    - 'uniquelocal'  : trust unique local addresses only
    - Comma-separated IPs/CIDRs for explicit trusted proxies
-   - Omit in development where there's no proxy */
+   - Omit in development where there's no proxy
+
+   In production on Vercel, trust proxy is automatically enabled (first hop)
+   even if TRUST_PROXY is not explicitly set, because Vercel always terminates
+   TLS and forwards via a trusted proxy. */
 const trustProxy = process.env.TRUST_PROXY;
 const validTrustProxyValues = ['1', 'true', '2', 'loopback', 'linklocal', 'uniquelocal'];
-if (trustProxy && trustProxy !== 'false' && trustProxy !== '0') {
+const isVercel = process.env.VERCEL === '1' || process.env.VERCEL === 'true';
+const shouldTrustProxy = trustProxy || isVercel;
+
+if (shouldTrustProxy && trustProxy !== 'false' && trustProxy !== '0') {
+  const value = trustProxy === 'true' ? 1 : (trustProxy || 1);
   // Allow comma-separated IPs/CIDRs or known keywords
-  const isKeyword = validTrustProxyValues.includes(trustProxy);
-  const isIpList = /^(\s*\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\s*(?:,\s*\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\s*)*)+$/.test(trustProxy);
-  if (!isKeyword && !isIpList) {
-    throw new Error(`Invalid TRUST_PROXY value: "${trustProxy}". Use a number (1, 2), keyword (loopback, linklocal, uniquelocal), or comma-separated IPs/CIDRs.`);
+  const isKeyword = validTrustProxyValues.includes(String(value));
+  const isIpList = /^(\s*\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\s*(?:,\s*\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\s*)*)+$/.test(String(value));
+  if (!isKeyword && !isIpList && value !== 1) {
+    throw new Error(`Invalid TRUST_PROXY value: "${value}". Use a number (1, 2), keyword (loopback, linklocal, uniquelocal), or comma-separated IPs/CIDRs.`);
   }
-  app.set('trust proxy', trustProxy === 'true' ? 1 : trustProxy);
-  console.log(`[proxy] trust proxy enabled: ${app.get('trust proxy')}`);
+  app.set('trust proxy', value);
+  console.log(`[proxy] trust proxy enabled: ${app.get('trust proxy')}${isVercel && !trustProxy ? ' (auto-enabled for Vercel)' : ''}`);
 } else if (!env.isProduction) {
   console.log('[proxy] trust proxy disabled (development mode)');
 }
