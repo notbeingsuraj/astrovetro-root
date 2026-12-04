@@ -16,7 +16,6 @@ function getProvider() {
   const provider = env.paymentProvider;
   if (provider === 'cashfree') return cashfree;
   if (provider === 'razorpay') return razorpay;
-  // No automatic fallback - require explicit configuration
   return null;
 }
 
@@ -56,11 +55,11 @@ export function verifyWebhookSignature(rawBody, signature, timestamp, providerNa
   return provider.verifyWebhookSignature(rawBody, signature, timestamp);
 }
 
-/** Fetch payment details from provider. */
-export async function fetchPayment(paymentId) {
+/** Fetch payment details from provider using providerOrderId and providerPaymentId. */
+export async function fetchPayment({ providerOrderId, providerPaymentId }) {
   const provider = getProvider();
   if (!provider) return null;
-  return provider.fetchPayment(paymentId);
+  return provider.fetchPayment({ providerOrderId, providerPaymentId });
 }
 
 /** Fetch provider order details. */
@@ -97,7 +96,6 @@ export function getSessionData(providerOrder, amountInPaise, priced) {
     };
   }
   
-  // Razorpay
   return {
     provider: 'razorpay',
     razorpayOrderId: providerOrder.id,
@@ -112,7 +110,7 @@ export function getReplaySessionData(order) {
       provider: 'cashfree',
       cashfreeOrderId: order.payment.providerOrderId,
       paymentSessionId: order.payment.paymentSessionId,
-      cashfreeEnvironment: getCashfreeEnvironment(),
+      cashfreeEnvironment: order.payment.providerEnvironment || getCashfreeEnvironment(),
     };
   }
   if (order?.payment?.provider === 'razorpay') {
@@ -153,13 +151,13 @@ export function buildPaymentObject(providerOrder, amountInPaise) {
   if (env.paymentProvider === 'cashfree') {
     return {
       provider: 'cashfree',
-      providerOrderId: providerOrder.order_id,
+      providerOrderId: providerOrder.order_id || providerOrder.cf_order_id,
       paymentSessionId: providerOrder.payment_session_id,
       amount: amountInPaise,
+      providerEnvironment: env.cashfree.env,
     };
   }
 
-  // Razorpay
   return {
     provider: 'razorpay',
     providerOrderId: providerOrder.id,
@@ -177,7 +175,6 @@ export function buildPaymentUpdateObject(body) {
     };
   }
 
-  // Razorpay
   return {
     providerPaymentId: body.razorpayPaymentId,
     signature: body.razorpaySignature,
@@ -195,7 +192,6 @@ export function buildWebhookParams(req, providerName) {
     };
   }
 
-  // Razorpay
   return {
     signature: req.get('x-razorpay-signature'),
     timestamp: null,
@@ -213,7 +209,7 @@ export function normalizeWebhookEvent(event, providerName) {
       providerOrderId: payment.order_id,
       providerPaymentId: payment.payment_id,
       paymentStatus: payment.payment_status,
-      paymentAmount: Math.round(Number(payment.payment_amount) * 100), // to paise
+      paymentAmount: Math.round(Number(payment.payment_amount) * 100),
       paymentCurrency: payment.payment_currency,
       paymentTime: payment.payment_time ? new Date(payment.payment_time).getTime() : Date.now(),
       eventType: event.type,
@@ -221,7 +217,6 @@ export function normalizeWebhookEvent(event, providerName) {
     };
   }
 
-  // Razorpay
   const payment = event?.payload?.payment?.entity;
   if (!payment) return null;
   return {
@@ -229,7 +224,7 @@ export function normalizeWebhookEvent(event, providerName) {
     providerOrderId: payment.order_id,
     providerPaymentId: payment.id,
     paymentStatus: payment.status,
-    paymentAmount: payment.amount, // already in paise
+    paymentAmount: payment.amount,
     paymentCurrency: payment.currency,
     paymentTime: payment.created_at ? new Date(payment.created_at * 1000).getTime() : Date.now(),
     eventType: event.event,

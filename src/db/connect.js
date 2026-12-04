@@ -43,6 +43,10 @@ let connectionLock = Promise.resolve(); // Mutex for connection attempts
 let lastSuccessfulConnection = null;
 let lastDisconnection = null;
 let consecutiveFailures = 0;
+/* Tracks whether mongoose.connect() has been invoked for the current promise.
+   This allows accurate logging when a request joins an in-progress attempt
+   before mongoose.connect() has been invoked (mongoose readyState is still 0). */
+let connectionAttemptStarted = false;
 const CIRCUIT_BREAKER_THRESHOLD = 5;
 const CIRCUIT_BREAKER_RESET_MS = 60000;
 
@@ -195,6 +199,10 @@ async function attemptConnection(operationId, retryIndex) {
     consecutiveFailures,
   });
 
+  /* Mark that mongoose.connect() has been invoked. This allows accurate
+     logging when other requests join this in-progress attempt. */
+  connectionAttemptStarted = true;
+
   await mongoose.connect(env.databaseUrl, connectionOptions);
   await mongoose.connection.db.admin().ping();
 
@@ -244,9 +252,18 @@ async function connectDB() {
   try {
     // RECHECK inside mutex - another caller may have created the promise while we waited
     if (connectionPromise) {
+      // Accurately report connection state when joining an in-progress attempt.
+      // If mongoose.connect() hasn't been called yet, readyState is 0 (disconnected)
+      // but the attempt is actually initializing. Report "initializing" in that case.
+      const currentState = getConnectionState();
+      const effectiveState = currentState === 'disconnected' && connectionAttemptStarted
+        ? 'initializing'
+        : currentState;
       logStructured('info', 'db_connection_attempt_joined', {
         operationId: connectionOperationId,
         existingPromiseId: connectionPromiseId,
+        connectionState: effectiveState,
+        mongooseReadyState: mongoose.connection.readyState,
       });
       return connectionPromise;
     }
@@ -256,6 +273,7 @@ async function connectDB() {
     const currentOperationId = connectionOperationId;
     connectionPromiseId += 1;
     const currentPromiseId = connectionPromiseId;
+    connectionAttemptStarted = false;
 
     logStructured('info', 'db_connection_operation_started', {
       operationId: currentOperationId,
@@ -336,6 +354,7 @@ async function connectDB() {
             // Clear promise so next call retries - ONLY if this is still our promise
             if (connectionPromiseId === currentPromiseId) {
               connectionPromise = null;
+              connectionAttemptStarted = false;
             }
             return false;
           }
@@ -358,6 +377,7 @@ async function connectDB() {
       // Only clear if this is still our promise
       if (connectionPromiseId === currentPromiseId) {
         connectionPromise = null;
+        connectionAttemptStarted = false;
       }
       throw err;
     }
@@ -404,6 +424,7 @@ async function disconnectDB() {
   }
   connectionPromise = null;
   connectionOperationId = 0;
+  connectionAttemptStarted = false;
   logStructured('info', 'db_disconnected', {});
 }
 
@@ -436,6 +457,7 @@ function setupConnectionEventListeners() {
     // Use identity check: only clear if the promise is not for a newer operation
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
+      connectionAttemptStarted = false;
     }
   });
 
@@ -447,6 +469,7 @@ function setupConnectionEventListeners() {
     // This prevents stale promises from being returned to callers
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
+      connectionAttemptStarted = false;
     }
     // Trigger immediate reconnection attempt in background
     // This is the ONLY place that should trigger background reconnection
@@ -473,6 +496,7 @@ function setupConnectionEventListeners() {
     // Clear any stale connection promise on reconnection
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
+      connectionAttemptStarted = false;
     }
   });
 
@@ -481,6 +505,7 @@ function setupConnectionEventListeners() {
     // Clear any stale promise on close
     if (connectionPromise && !isReady()) {
       connectionPromise = null;
+      connectionAttemptStarted = false;
     }
   });
 }

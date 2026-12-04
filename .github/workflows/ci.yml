@@ -50,6 +50,7 @@ jobs:
           node --check src/controllers/orderController.js
           node --check src/services/inventoryService.js
           node --check src/config/env.js
+          node --check src/services/paymentSettlementService.js
 
       - name: Start MongoDB
         uses: supercharge/mongodb-github-action@1.12.0
@@ -79,7 +80,6 @@ jobs:
     name: Cashfree Sandbox Integration
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: github.event_name == 'push' && github.repository == 'notbeingsuraj/astrovetro-root' && github.repository_owner == 'notbeingsuraj' && env.CASHFREE_CLIENT_ID != ''
     env:
       NODE_ENV: test
       DATABASE_URL: mongodb://localhost:27017/astrovetro_test
@@ -116,7 +116,24 @@ jobs:
           mongodb-port: 27017
           mongodb-db: astrovetro_test
 
+      - name: Check Cashfree credentials
+        id: cashfree-check
+        run: |
+          if [ -n "${{ secrets.CASHFREE_CLIENT_ID }}" ] && [ -n "${{ secrets.CASHFREE_CLIENT_SECRET }}" ] && [ -n "${{ secrets.CASHFREE_WEBHOOK_SECRET }}" ]; then
+            echo "enabled=true" >> $GITHUB_OUTPUT
+          else
+            echo "enabled=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Start MongoDB
+        uses: supercharge/mongodb-github-action@1.12.0
+        with:
+          mongodb-version: '7.0'
+          mongodb-port: 27017
+          mongodb-db: astrovetro_test
+
       - name: Run Cashfree integration tests
+        if: steps.cashfree-check.outputs.enabled == 'true'
         run: npm test -- --test-name-pattern="Cashfree Webhook Security"
 
   dependency-audit:

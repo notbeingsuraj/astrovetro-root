@@ -49,7 +49,6 @@ function cashfree() {
     );
   }
   
-  // In production, require CASHFREE_ENV=production
   if (env.isProduction && env.cashfree.env !== 'production') {
     throw ApiError.conflict(
       'Cashfree is not configured for production environment.'
@@ -60,14 +59,11 @@ function cashfree() {
     const environment = env.cashfree.env === 'production' 
       ? CFEnvironment.PRODUCTION 
       : CFEnvironment.SANDBOX;
-    // Cashfree SDK v6 constructor takes positional arguments:
-    // (environment, clientId, clientSecret, partnerKey?, clientSignature?, partnerMerchantId?, enableErrorAnalytics?, axios?)
     client = new Cashfree(
       environment,
       env.cashfree.clientId,
       env.cashfree.clientSecret
     );
-    // Set API version on the client instance (not in constructor)
     client.XApiVersion = env.cashfree.apiVersion || '2023-08-01';
   }
   return client;
@@ -77,37 +73,17 @@ export const isPaymentConfigured = () => env.cashfreeConfigured;
 
 /**
  * Create a provider-side order for an amount the SERVER decided.
- *
- * `amountInPaise` must come from the pricing service. Nothing from the browser
- * reaches this argument: a client that could choose the amount could ask for a
- * one-rupee payment.
  */
 export async function createProviderOrder({ amountInPaise, receipt, notes = {}, customerDetails }) {
   const cf = cashfree();
-  const orderAmount = amountInPaise / 100; // Cashfree expects amount in rupees, not paise
+  const orderAmount = amountInPaise / 100;
 
-  // Ensure customer_name is provided (required by Cashfree)
   const customerName = notes.customerName || notes.name || 'Customer';
-
-  // Validate customer_phone (required by Cashfree)
   const customerPhone = customerDetails?.customer_phone || notes.phone || '';
   if (!customerPhone) {
     throw ApiError.badRequest('Customer phone number is required for Cashfree payment. Please provide a valid phone number.');
   }
 
-  // Diagnostic logging for payment session creation
-  const diagnostic = {
-    environment: env.cashfree.env,
-    apiVersion: cf.XApiVersion,
-    hasClientId: !!env.cashfree.clientId,
-    hasClientSecret: !!env.cashfree.clientSecret,
-    receipt,
-    orderAmount,
-  };
-
-  // PGCreateOrder expects the order object as the FIRST argument.
-  // API version is read from client.XApiVersion (set during client initialization).
-  // The SDK returns an Axios response object; extract the data.
   const response = await cf.PGCreateOrder({
     order_id: receipt,
     order_amount: orderAmount,
@@ -126,40 +102,16 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
     },
   });
 
-  // Cashfree SDK returns Axios response; actual order data is in response.data
   const orderData = response?.data;
-  
-  // Diagnostic logging
-  if (orderData) {
-    diagnostic.paymentSessionIdPresent = !!orderData.payment_session_id;
-    diagnostic.paymentSessionIdLength = orderData.payment_session_id?.length || 0;
-    diagnostic.cfOrderId = orderData.cf_order_id || orderData.order_id;
-    diagnostic.orderStatus = orderData.order_status;
-  } else {
-    diagnostic.responseKeys = response ? Object.keys(response) : 'no response';
-    diagnostic.responseDataKeys = response?.data ? Object.keys(response.data) : 'no data';
-  }
-  
-  console.info('[Cashfree Order Creation]', diagnostic);
   
   if (!orderData) {
     throw ApiError.internal('Cashfree returned an empty response');
   }
   if (!orderData.payment_session_id) {
-    console.error('[Cashfree Order Creation] Missing payment_session_id', {
-      ...diagnostic,
-      responseKeys: orderData ? Object.keys(orderData) : 'no data',
-    });
     throw ApiError.internal('Cashfree did not return a payment_session_id');
   }
   
-  // Verify payment_session_id format (should be a non-empty string)
   if (typeof orderData.payment_session_id !== 'string' || !orderData.payment_session_id.trim()) {
-    console.error('[Cashfree Order Creation] Invalid payment_session_id format', {
-      ...diagnostic,
-      paymentSessionIdType: typeof orderData.payment_session_id,
-      paymentSessionIdValue: orderData.payment_session_id,
-    });
     throw ApiError.internal('Cashfree returned an invalid payment_session_id');
   }
   
@@ -168,16 +120,12 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {}, 
 
 /**
  * Verify the signature the browser returns after Cashfree's checkout.
- * Cashfree returns order_id, payment_id, and signature in the response.
- * 
- * According to Cashfree v2023-08-01 documentation:
- * The signature is HMAC_SHA256(order_id + payment_id, client_secret) in hex
+ * Cashfree returns order_id, payment_id and signature in the response.
  */
 export function verifyCheckoutSignature({ orderId, paymentId, signature, paymentStatus }) {
   if (!orderId || !paymentId || !signature) return false;
   if (paymentStatus !== 'SUCCESS') return false;
 
-  // Cashfree signature verification: HMAC_SHA256(order_id + payment_id, client_secret) in hex
   const expected = crypto
     .createHmac('sha256', env.cashfree.clientSecret)
     .update(`${orderId}${paymentId}`)
@@ -191,17 +139,10 @@ export function verifyCheckoutSignature({ orderId, paymentId, signature, payment
 /**
  * Verify a webhook delivery. Requires the exact bytes Cashfree sent.
  * Cashfree webhook signature: HMAC_SHA256(timestamp + raw_body, client_secret) in base64
- * 
- * According to Cashfree Payment Gateway documentation:
- * - Signature is HMAC-SHA256 of (timestamp + raw_body) using the client secret
- * - The signature is base64 encoded
- * - The timestamp is in the x-webhook-timestamp header
- * - The raw body must be used exactly as received (no JSON parsing/re-serialization)
  */
 export function verifyWebhookSignature(rawBody, signature, timestamp) {
   if (!env.cashfree.clientSecret || !signature || !timestamp) return false;
 
-  // Cashfree webhook signature format: timestamp + raw_body (base64 encoded HMAC-SHA256 with client secret)
   const expected = crypto
     .createHmac('sha256', env.cashfree.clientSecret)
     .update(`${timestamp}${rawBody.toString('utf8')}`)
@@ -216,18 +157,17 @@ export function verifyWebhookSignature(rawBody, signature, timestamp) {
  * Ask the provider what actually happened to a payment. Used to settle an
  * order whose webhook has not arrived, rather than trusting the browser.
  * 
+ * Accepts an object with providerOrderId and providerPaymentId.
  * Uses PGOrderFetchPayments to get all payments for the order, then finds
  * the specific payment by payment_id.
  */
-export async function fetchPayment(orderId, paymentId) {
+export async function fetchPayment({ providerOrderId, providerPaymentId }) {
   try {
     const cf = cashfree();
-    const paymentsList = await cf.PGOrderFetchPayments(orderId);
+    const paymentsList = await cf.PGOrderFetchPayments(providerOrderId);
     if (!paymentsList || !Array.isArray(paymentsList)) return null;
-    return paymentsList.find(p => p.payment_id === paymentId) || null;
+    return paymentsList.find(p => p.payment_id === providerPaymentId) || null;
   } catch {
-    /* Not found at the provider, or not configured. Either way the caller must
-       not treat the payment as confirmed. */
     return null;
   }
 }
@@ -235,10 +175,10 @@ export async function fetchPayment(orderId, paymentId) {
 /**
  * Fetch order details from Cashfree to verify status, amount, etc.
  */
-export async function fetchProviderOrder(orderId) {
+export async function fetchProviderOrder(providerOrderId) {
   try {
     const cf = cashfree();
-    return await cf.PGFetchOrder(orderId);
+    return await cf.PGFetchOrder(providerOrderId);
   } catch {
     return null;
   }
@@ -246,10 +186,6 @@ export async function fetchProviderOrder(orderId) {
 
 /**
  * Decide whether a provider payment actually represents a successful payment.
- *
- * Checked against the provider's own record, not against anything the browser
- * sent. `amount` is compared because a real payment for a different, smaller
- * amount must not be allowed to mark a larger order as settled.
  */
 export function isPaymentSuccessful(payment, expectedAmountInPaise) {
   if (!payment) return false;
@@ -262,11 +198,10 @@ export function isPaymentSuccessful(payment, expectedAmountInPaise) {
   return true;
 }
 
-/** Convert rupees to the paise internal representation. */
 export const toPaise = (rupees) => Math.round(Number(rupees) * 100);
 
-/** The public client id, safe to send to the browser. The secret never is. */
 export const publicClientId = () => env.cashfree.clientId || null;
 
-/** Get the Cashfree environment (sandbox/production) for frontend SDK. */
 export const getEnvironment = () => env.cashfree.env;
+
+export const cashfreeConfigured = () => env.cashfreeConfigured;

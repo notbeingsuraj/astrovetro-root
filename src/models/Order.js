@@ -187,6 +187,9 @@ const orderSchema = new mongoose.Schema(
       paidAt: { type: Date, default: null },
       refundedAt: { type: Date, default: null },
       amount: { type: Number, default: null },
+      /* Cashfree environment (sandbox/production) used for the original checkout.
+         Persisted to ensure idempotent replays use the same SDK environment. */
+      providerEnvironment: { type: String, default: null },
     },
 
     /* Set once inventory has been decremented, so a retried webhook cannot

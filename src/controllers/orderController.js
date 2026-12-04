@@ -52,6 +52,7 @@ import { priceCart, CURRENCY } from '../services/pricing.js';
 import { addressFields } from '../middleware/validate.js';
 import * as cartService from '../services/cartService.js';
 import * as payments from '../payments/index.js';
+import * as settlement from '../services/paymentSettlementService.js';
 import { DUPLICATE_KEY } from '../middleware/errorHandler.js';
 import { auditBestEffort } from '../services/auditService.js';
 
@@ -219,10 +220,6 @@ export function normalizeCashfreePhone(value) {
 
 const checkoutSchema = z.object({
   paymentMethod: z.enum(Object.values(PAYMENT_METHOD)),
-  /* Optional here on purpose: an order belongs to a signed-in account, and that
-     account already has a verified email. Making the client resend it would
-     only create a chance to order something under a different address than the
-     one they signed in with. Resolved to the account email when absent. */
   contactEmail: z.string().trim().toLowerCase().email('Enter a valid email address.').optional(),
   contactPhone: z
     .string()
@@ -232,8 +229,6 @@ const checkoutSchema = z.object({
     .default(''),
   addressId: z.string().optional(),
   address: z.record(z.string(), z.unknown()).optional(),
-  /* The customer's own retry token. Sent as a header in practice; accepted in
-     the body too so a plain form post still works. */
   idempotencyKey: z.string().trim().min(8).max(120).optional(),
 });
 
@@ -258,9 +253,6 @@ async function writeSaleMovement({ product, quantity, balanceBefore, balanceAfte
     reference: order.orderNumber,
     actor: { userId: order.user, email: 'checkout', role: 'customer' },
   }).catch(async (err) => {
-    /* The balance already moved. A missing ledger entry would make the two
-       disagree, so put the units back and let the checkout fail loudly rather
-       than record a sale we cannot account for. */
     await Product.updateOne({ _id: product._id }, { $inc: { stock: quantity } });
     throw err;
   });
@@ -378,15 +370,13 @@ export const checkoutCod = asyncHandler(async (req, res) => {
     priced,
     paymentMethod: PAYMENT_METHOD.COD,
   });
-  // COD orders are paid on delivery, so payment status is PAID at creation
-  // Order status remains PENDING (awaiting fulfillment)
   order.paymentStatus = PAYMENT_STATUS.PAID;
   order.idempotencyKey = idempotencyKey || null;
 
   await order.save();
 
-  // Use new crash-safe inventory commitment state machine
-  const processingClaim = await claimInventoryProcessing(order._id);
+  // Use settlement service for inventory commitment
+  const processingClaim = await settlement.claimInventoryProcessing(order._id);
   if (!processingClaim) {
     throw ApiError.conflict('Inventory commitment already in progress');
   }
@@ -394,19 +384,11 @@ export const checkoutCod = asyncHandler(async (req, res) => {
   const processingToken = processingClaim.inventoryProcessingToken;
 
   try {
-    await commitInventory(order);
-    await cartService.clearCart(req.user._id);
+    await settlement.commitAndFinalizeInventory(order);
   } catch (err) {
-    await releaseInventoryProcessingClaim(order._id, processingToken).catch(() => {});
-    // Re-throw with more context
+    await settlement.releaseInventoryProcessingClaim(order._id, processingToken).catch(() => {});
     if (err instanceof ApiError) throw err;
     throw ApiError.internal(`Checkout failed: ${err.message}`);
-  }
-
-  // Finalize inventory commitment
-  const finalized = await finalizeInventoryCommitment(order._id, processingToken);
-  if (!finalized) {
-    throw ApiError.internal('Inventory finalization failed');
   }
 
   // Reload order for response
@@ -436,8 +418,6 @@ export const checkoutSession = asyncHandler(async (req, res) => {
   const body = checkoutSchema.parse(req.body);
 
   if (!payments.isPaymentConfigured()) {
-    /* Honest refusal rather than a checkout page that renders a real-looking
-       card form which can never complete. */
     throw ApiError.conflict(
       'Card and UPI payment are not available right now. Please choose cash on delivery.'
     );
@@ -470,8 +450,6 @@ export const checkoutSession = asyncHandler(async (req, res) => {
     });
   }
 
-  /* Everything is validated and priced now, so the customer is told about a sold
-     out piece before a payment dialog opens rather than after. */
   const { priced } = await loadValidatedCart(req.user._id);
   const address = await resolveAddress(req.user._id, body);
 
@@ -481,8 +459,6 @@ export const checkoutSession = asyncHandler(async (req, res) => {
   }
   const amountInPaise = payments.toPaise(priced.total);
 
-  /* The delivery address is the most reliable checkout contact source.
-     Fall back to the account phone only when the customer has not supplied one. */
   const customerPhone = normalizeCashfreePhone(
     body.contactPhone || address.phone || req.user.phone
   );
@@ -512,12 +488,12 @@ export const checkoutSession = asyncHandler(async (req, res) => {
   const customerName = req.user.name || 'Customer';
 
   const providerOrder = await payments.createProviderOrder({
-    amountInPaise,
+    amountInPaise: priced.total * 100,
     receipt: orderNumber,
     notes: {
       orderNumber,
       userId: req.user._id.toString(),
-      amount: String(amountInPaise),
+      amount: String(priced.total * 100),
       currency: 'INR',
       email: body.contactEmail || req.user.email,
       customerName,
@@ -528,12 +504,10 @@ export const checkoutSession = asyncHandler(async (req, res) => {
     customerDetails,
   });
 
-  /* Attached before the save, so the document and the provider agree from the
-     moment either is visible. */
-  order.payment = payments.buildPaymentObject(providerOrder, amountInPaise);
+  order.payment = payments.buildPaymentObject(providerOrder, priced.total * 100);
   await order.save();
 
-  const sessionData = payments.getSessionData(providerOrder, amountInPaise, priced);
+  const sessionData = payments.getSessionData(providerOrder, priced.total * 100, priced);
 
   return res.status(201).json({
     success: true,
@@ -584,7 +558,7 @@ export const confirmPayment = asyncHandler(async (req, res) => {
   }
 
   // Fetch payment from provider to confirm
-  const providerPayment = await payments.fetchPayment(order.payment.providerOrderId);
+  const providerPayment = await payments.fetchPayment(order.payment.providerOrderId, order.payment.providerPaymentId);
   if (!providerPayment) {
     throw ApiError.conflict('Payment not found at provider. Please try again or contact support.');
   }
@@ -601,33 +575,32 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     throw ApiError.conflict('Payment was not successful. Please try again.');
   }
 
-  // Payment verified - now settle the order using the same logic as webhook
-  // STEP 1: Atomically claim settlement AND inventory processing
-  const providerOrderId = order.payment.providerOrderId;
-  const providerPaymentId = providerPayment.id || providerPayment.payment_id;
-  const paymentAmount = order.payment.amount;
-  const paymentTime = new Date().toISOString();
+  // Payment verified - settle the order using the shared settlement service
+  const result = await settlement.settleOrder({
+    providerOrderId: order.payment.providerOrderId,
+    providerPaymentId: providerPayment.id || providerPayment.payment_id,
+    paymentAmount: order.payment.amount,
+    paymentTime: new Date().toISOString(),
+    order: order,
+  });
 
-  const claimedOrder = await claimSettlement(providerOrderId, providerPaymentId, paymentAmount, paymentTime);
-
-  if (!claimedOrder) {
-    // Settlement already claimed (webhook beat us)
-    const existing = await Order.findOne({ 'payment.providerOrderId': providerOrderId });
-    if (existing?.paymentStatus === PAYMENT_STATUS.PAID) {
-      if (existing.inventoryState === INVENTORY_STATE.COMMITTED) {
-        await cartService.clearCart(existing.user);
-        return res.json({ success: true, data: { alreadySettled: true, orderNumber: existing.orderNumber } });
-      }
-      // Inventory not yet committed - fall through to process it
-    } else {
+  switch (result.outcome) {
+    case 'SETTLED':
+    case 'ALREADY_SETTLED':
+      await cartService.clearCart(order.user);
+      return res.json({ success: true, data: { orderNumber, redirect: `/orders/${orderNumber}` } });
+    case 'ALREADY_PROCESSING':
+      // Inventory being processed by webhook
+      return res.json({ success: true, data: { orderNumber, redirect: `/orders/${orderNumber}` } });
+    case 'INVENTORY_FAILED':
+      throw ApiError.conflict('Order paid but inventory could not be committed. Please contact support.');
+    case 'ORDER_NOT_FOUND':
+      throw ApiError.notFound('Order not found.');
+    case 'VERIFICATION_FAILED':
       throw ApiError.conflict('Order settlement failed.');
-    }
+    default:
+      throw ApiError.internal('Unknown settlement outcome.');
   }
-
-  // If we claimed it, process inventory
-  // (The webhook handler will also try, but only one will succeed due to atomic claim)
-  // We'll reuse the inventory processing logic from the webhook
-  return res.json({ success: true, data: { orderNumber, redirect: `/orders/${orderNumber}` } });
 });
 
 /* ── Webhook: the authoritative settlement path ─────────────────────────────
@@ -638,24 +611,17 @@ export const confirmPayment = asyncHandler(async (req, res) => {
 
 // Provider-specific webhook handlers
 async function handleCashfreeWebhook(req, res) {
-  console.log('[handleCashfreeWebhook] Starting');
   const { signature, timestamp, rawBody } = payments.buildWebhookParams(req, 'cashfree');
-  console.log('[handleCashfreeWebhook] Got params, verifying signature');
 
   if (!payments.verifyWebhookSignature(rawBody, signature, timestamp, 'cashfree')) {
-    console.log('[handleCashfreeWebhook] Invalid signature');
     return res.status(400).json({ success: false, message: 'Invalid signature.' });
   }
 
-  console.log('[handleCashfreeWebhook] Signature verified, parsing event');
   const rawBodyStr = rawBody.toString('utf8').trim();
   const event = JSON.parse(rawBodyStr);
-  console.log('[handleCashfreeWebhook] Event parsed, normalizing');
   const normalized = payments.normalizeWebhookEvent(event, 'cashfree');
-  console.log('[handleCashfreeWebhook] Normalized:', normalized ? 'yes' : 'no');
   if (!normalized) return res.json({ success: true, data: { ignored: true } });
 
-  console.log('[handleCashfreeWebhook] Calling handleNormalizedWebhook');
   return handleNormalizedWebhook(req, res, normalized);
 }
 
@@ -671,169 +637,6 @@ async function handleRazorpayWebhook(req, res) {
   if (!normalized) return res.json({ success: true, data: { ignored: true } });
 
   return handleNormalizedWebhook(req, res, normalized);
-}
-
-/**
- * Atomically claim settlement AND inventory processing for an order.
- * Only succeeds if the order exists, matches the providerOrderId, is not already PAID,
- * and inventory is still PENDING.
- * Returns the updated order document with processing token, or null if no claim was made
- * (already settled, not found, or inventory already being processed).
- */
-async function claimSettlement(providerOrderId, providerPaymentId, paymentAmount, paymentTime) {
-  console.log('[claimSettlement] Starting', { providerOrderId, providerPaymentId, paymentAmount, paymentTime });
-  const processingToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  console.log('[claimSettlement] Finding and updating order');
-  const result = await Order.findOneAndUpdate(
-    {
-      'payment.providerOrderId': providerOrderId,
-      paymentStatus: { $ne: PAYMENT_STATUS.PAID },
-      inventoryState: INVENTORY_STATE.PENDING,
-    },
-    {
-      $set: {
-        paymentStatus: PAYMENT_STATUS.PAID,
-        'payment.providerPaymentId': providerPaymentId,
-        'payment.paidAt': new Date(paymentTime),
-        'payment.amount': paymentAmount,
-        inventoryState: INVENTORY_STATE.PROCESSING,
-        inventoryProcessingToken: processingToken,
-        inventoryProcessingStartedAt: new Date(),
-      },
-    },
-    { new: true }
-  );
-  console.log('[claimSettlement] Result:', result ? 'found' : 'null');
-  return result;
-}
-
-
-/**
- * Atomically claim inventory processing for an order.
- * Only succeeds if inventoryState is PENDING.
- * Uses a unique processing token to identify the claim owner.
- * Returns the updated order document with the processing token, or null if not claimed.
- */
-async function claimInventoryProcessing(orderId) {
-  const processingToken = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  return Order.findOneAndUpdate(
-    { _id: orderId, inventoryState: INVENTORY_STATE.PENDING },
-    {
-      $set: {
-        inventoryState: INVENTORY_STATE.PROCESSING,
-        inventoryProcessingToken: processingToken,
-        inventoryProcessingStartedAt: new Date(),
-      }
-    },
-    { new: true }
-  );
-}
-
-/**
- * Finalize inventory commitment - mark as COMMITTED.
- * Only succeeds if the caller owns the processing claim.
- */
-async function finalizeInventoryCommitment(orderId, processingToken) {
-  return Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      inventoryState: INVENTORY_STATE.PROCESSING,
-      inventoryProcessingToken: processingToken,
-    },
-    {
-      $set: {
-        inventoryState: INVENTORY_STATE.COMMITTED,
-        inventoryCommitted: true,  // Legacy compatibility
-        inventoryProcessingToken: null,
-        inventoryProcessingStartedAt: null,
-        inventoryCommittedAt: new Date(),
-      }
-    },
-    { new: true }
-  );
-}
-
-/**
- * Release inventory processing claim (rollback) - mark as FAILED.
- * Only succeeds if the caller owns the processing claim.
- * Used when inventory commit fails and we need to allow retry.
- */
-async function releaseInventoryProcessingClaim(orderId, processingToken) {
-  return Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      inventoryState: INVENTORY_STATE.PROCESSING,
-      inventoryProcessingToken: processingToken,
-    },
-    {
-      $set: {
-        inventoryState: INVENTORY_STATE.FAILED,
-        inventoryProcessingToken: null,
-        inventoryProcessingStartedAt: null,
-        inventoryFailedAt: new Date(),
-      }
-    },
-    { new: true }
-  );
-}
-
-/**
- * Rollback settlement claim (paymentStatus back to PENDING, clear payment details).
- * Called when inventory commit fails and we need to fully revert.
- */
-async function rollbackSettlementClaim(orderId) {
-  return Order.updateOne(
-    { _id: orderId },
-    {
-      $set: {
-        paymentStatus: PAYMENT_STATUS.PENDING,
-        'payment.providerPaymentId': null,
-        'payment.paidAt': null,
-        'payment.amount': null,
-        inventoryCommitted: false,
-        inventoryState: INVENTORY_STATE.PENDING,
-        inventoryProcessingToken: null,
-        inventoryProcessingStartedAt: null,
-      },
-    }
-  );
-}
-
-/**
- * Recovery function: Check for stale PROCESSING claims and reset them to PENDING.
- * A claim is considered stale if it has been in PROCESSING for more than 5 minutes
- * without being finalized. This allows stuck orders to be retried.
- * Call this periodically or on webhook retry.
- */
-async function recoverStaleInventoryClaims() {
-  const staleThreshold = new Date(Date.now() - 5 * 60 * 1000); // 5 minutes
-  return Order.updateMany(
-    {
-      inventoryState: INVENTORY_STATE.PROCESSING,
-      inventoryProcessingStartedAt: { $lt: staleThreshold },
-    },
-    {
-      $set: {
-        inventoryState: INVENTORY_STATE.PENDING,
-        inventoryProcessingToken: null,
-        inventoryProcessingStartedAt: null,
-      }
-    }
-  );
-}
-
-/**
- * Get the inventory state of an order for monitoring/debugging.
- */
-async function getInventoryState(orderId) {
-  const order = await Order.findById(orderId, 'inventoryState inventoryProcessingToken inventoryProcessingStartedAt inventoryCommittedAt inventoryFailedAt');
-  return order ? {
-    state: order.inventoryState || INVENTORY_STATE.PENDING,
-    processingToken: order.inventoryProcessingToken,
-    startedAt: order.inventoryProcessingStartedAt,
-    committedAt: order.inventoryCommittedAt,
-    failedAt: order.inventoryFailedAt,
-  } : null;
 }
 
 /** Common settlement logic for normalized webhook events. */
@@ -852,12 +655,11 @@ async function handleNormalizedWebhook(req, res, normalized) {
 
   if (!succeeded) {
     if (paymentStatus === 'FAILED') {
-      // For failed payments, we don't need atomic claim - just update if not already paid
       const order = await Order.findOne({ 'payment.providerOrderId': providerOrderId });
-      if (order && order.paymentStatus !== PAYMENT_STATUS.PAID) {
-        order.paymentStatus = PAYMENT_STATUS.FAILED;
-        if (canTransition(order.status, ORDER_STATUS.PAYMENT_FAILED)) {
-          order.status = ORDER_STATUS.PAYMENT_FAILED;
+      if (order && order.paymentStatus !== 'paid') {
+        order.paymentStatus = 'failed';
+        if (canTransition(order.status, 'payment_failed')) {
+          order.status = 'payment_failed';
         }
         await order.save();
       }
@@ -865,83 +667,34 @@ async function handleNormalizedWebhook(req, res, normalized) {
     return res.json({ success: true, data: { recorded: paymentStatus } });
   }
 
-  // STEP 1: Atomically claim settlement AND inventory processing (only one webhook can succeed)
-  let order = await claimSettlement(providerOrderId, providerPaymentId, paymentAmount, paymentTime);
+  // Use shared settlement service
+  const result = await settlement.settleOrder({
+    providerOrderId,
+    providerPaymentId,
+    paymentAmount,
+    paymentTime,
+  });
 
-  if (!order) {
-    // Settlement already claimed by another webhook delivery
-    // Check if inventory still needs to be processed
-    const existing = await Order.findOne({ 'payment.providerOrderId': providerOrderId });
-    if (existing?.paymentStatus === PAYMENT_STATUS.PAID) {
-      // Check inventory state - if not committed, we still need to process it
-      if (existing.inventoryState === INVENTORY_STATE.COMMITTED) {
-        await cartService.clearCart(existing.user);
-        return res.json({ success: true, data: { alreadySettled: true, orderNumber: existing.orderNumber } });
-      }
-      // Inventory not yet committed - we need to process it
-      // Fall through to inventory processing with the existing order
-      order = existing;
-    } else {
-      return res.json({ success: true, data: { ignored: 'no matching order or already settled' } });
-    }
-  } else {
-    // Transition order status if allowed (for newly claimed settlement)
-    if (canTransition(order.status, ORDER_STATUS.PAID)) {
-      order.status = ORDER_STATUS.PAID;
-      await order.save();
-    }
+  switch (result.outcome) {
+    case 'SETTLED':
+    case 'ALREADY_SETTLED':
+      return res.json({ success: true, data: { settled: result.order?.orderNumber || normalized.providerOrderId } });
+    case 'ALREADY_PROCESSING':
+      return res.json({ success: true, data: { alreadySettled: true, orderNumber: result.order?.orderNumber } });
+    case 'INVENTORY_FAILED':
+      console.error(`[webhook] Inventory commitment failed for order ${normalized.providerOrderId}:`, result.error);
+      return res.status(500).json({ success: false, message: 'Inventory commitment failed' });
+    case 'ORDER_NOT_FOUND':
+      return res.json({ success: true, data: { ignored: 'no matching order' } });
+    case 'VERIFICATION_FAILED':
+      return res.json({ success: true, data: { ignored: 'verification failed' } });
+    default:
+      return res.json({ success: true, data: { ignored: 'unknown outcome' } });
   }
-
-  // The settlement claim now also atomically claims inventory processing.
-  // Extract the processing token from the claimed order.
-  const processingToken = order.inventoryProcessingToken;
-  if (!processingToken) {
-    // This should not happen if claimSettlement succeeded, but handle gracefully
-    const existing = await Order.findById(order._id);
-    if (existing?.inventoryState === INVENTORY_STATE.COMMITTED) {
-      await cartService.clearCart(order.user);
-      return res.json({ success: true, data: { alreadySettled: true, orderNumber: existing.orderNumber } });
-    }
-    if (existing?.inventoryState === INVENTORY_STATE.PROCESSING) {
-      // Another webhook is currently processing - return already settled
-      await cartService.clearCart(order.user);
-      return res.json({ success: true, data: { alreadySettled: true, orderNumber: order.orderNumber } });
-    }
-    // Some other state - try to claim inventory processing
-    const processingClaim = await claimInventoryProcessing(order._id);
-    if (!processingClaim) {
-      return res.json({ success: true, data: { ignored: 'inventory claim failed' } });
-    }
-    // Use the new processing token
-    const processingToken = processingClaim.inventoryProcessingToken;
-
-    // STEP 3: Commit inventory (with rollback on failure)
-    try {
-      await commitInventory(order);
-      await cartService.clearCart(order.user);
-    } catch (err) {
-      // Rollback: release the processing claim (mark as FAILED to allow retry)
-      await releaseInventoryProcessingClaim(order._id, processingToken).catch(() => {});
-      // Rollback settlement claim
-      await rollbackSettlementClaim(order._id).catch(() => {});
-      throw err;
-    }
-
-    // STEP 4: Finalize inventory commitment (atomic, only owner can do this)
-    const finalized = await finalizeInventoryCommitment(order._id, processingToken);
-    if (!finalized) {
-      // This should not happen if we own the token, but handle gracefully
-      console.error(`[webhook] Failed to finalize inventory commitment for order ${order.orderNumber}`);
-      throw new Error('Inventory finalization failed');
-    }
-
-    return res.json({ success: true, data: { settled: order.orderNumber } });
-  }
-
 }
 
 export const paymentWebhook = asyncHandler(async (req, res) => {
-  // Determine provider from route path - this is the fix for provider isolation
+  // Determine provider from route path
   const providerName = payments.getProviderFromRoute(req.path);
 
   if (providerName === 'cashfree') {

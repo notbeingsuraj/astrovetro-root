@@ -46,7 +46,6 @@ let client = null;
 
 /** Lazily constructed, and only when both credentials exist. */
 function razorpay() {
-  // In production, Razorpay should not be used if Cashfree is the configured provider
   if (env.isProduction && env.paymentProvider === 'cashfree') {
     throw ApiError.conflict(
       'Razorpay is not the active payment provider in production. Cashfree is the configured provider.'
@@ -68,10 +67,6 @@ export const isPaymentConfigured = () => env.paymentLive;
 
 /**
  * Create a provider-side order for an amount the SERVER decided.
- *
- * `amountInPaise` must come from the pricing service. Nothing from the browser
- * reaches this argument: a client that could choose the amount could ask for a
- * one-rupee payment.
  */
 export async function createProviderOrder({ amountInPaise, receipt, notes = {} }) {
   return razorpay().orders.create({
@@ -79,8 +74,6 @@ export async function createProviderOrder({ amountInPaise, receipt, notes = {} }
     currency: 'INR',
     receipt,
     notes,
-    /* Razorpay's own checkout handles capture; nothing is auto-captured here so
-       that fulfilment can confirm before money moves. */
     payment_capture: 1,
   });
 }
@@ -92,8 +85,6 @@ export function verifyCheckoutSignature({ razorpayOrderId, razorpayPaymentId, ra
     .createHmac('sha256', env.razorpay.keySecret)
     .update(`${razorpayOrderId}|${razorpayPaymentId}`)
     .digest('hex');
-  /* Constant-time compare: a byte-by-byte comparison leaks the correct prefix
-     to anyone able to time the response. */
   const a = Buffer.from(expected);
   const b = Buffer.from(String(razorpaySignature));
   return a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -111,21 +102,33 @@ export function verifyWebhookSignature(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-/** Ask the provider what actually happened to a payment. Used to settle an
-    order whose webhook has not arrived, rather than trusting the browser. */
-export async function fetchPayment(paymentId) {
+/**
+ * Ask the provider what actually happened to a payment. Used to settle an
+ * order whose webhook has not arrived, rather than trusting the browser.
+ * 
+ * Accepts an object with providerOrderId and providerPaymentId.
+ * For Razorpay, we only need the paymentId (providerPaymentId) to fetch the payment.
+ * We verify that the payment belongs to the expected provider order.
+ */
+export async function fetchPayment({ providerOrderId, providerPaymentId }) {
   try {
-    return await razorpay().payments.fetch(paymentId);
+    const payment = await razorpay().payments.fetch(providerPaymentId);
+    if (!payment) return null;
+    
+    // Verify the payment belongs to the expected order
+    if (payment.order_id !== providerOrderId) {
+      console.warn('[Razorpay] Payment order_id mismatch', { expected: providerOrderId, actual: payment.order_id });
+      return null;
+    }
+    return payment;
   } catch {
-    /* Not found at the provider, or not configured. Either way the caller must
-       not treat the payment as confirmed. */
     return null;
   }
 }
 
-/** Read back a provider order. Its `amount` and `notes` are the provider's own
-    record of what was asked for, and are what confirmation re-checks against —
-    never the values the browser returned. */
+/**
+ * Fetch order details from Razorpay to verify status, amount, etc.
+ */
 export async function fetchProviderOrder(providerOrderId) {
   try {
     return await razorpay().orders.fetch(providerOrderId);
@@ -136,10 +139,6 @@ export async function fetchProviderOrder(providerOrderId) {
 
 /**
  * Decide whether a provider payment actually represents a successful payment.
- *
- * Checked against the provider's own record, not against anything the browser
- * sent. `amount` is compared because a real payment for a different, smaller
- * amount must not be allowed to mark a larger order as settled.
  */
 export function isPaymentSuccessful(payment, expectedAmountInPaise) {
   if (!payment) return false;
@@ -149,8 +148,6 @@ export function isPaymentSuccessful(payment, expectedAmountInPaise) {
   return true;
 }
 
-/** Convert rupees to the paise Razorpay expects. */
 export const toPaise = (rupees) => Math.round(Number(rupees) * 100);
 
-/** The public key id, safe to send to the browser. The secret never is. */
 export const publicKeyId = () => env.razorpay.keyId || null;
