@@ -204,10 +204,20 @@ router.post('/webhooks/cashfree', express.raw({ type: 'application/json', limit:
 /* Everything below this line is a normal JSON API called by our own pages. */
 router.use(express.json({ limit: '64kb' }));
 router.use(express.urlencoded({ extended: false, limit: '64kb' }));
-router.use(requireSameOrigin);
 
-/* ── Auth ────────────────────────────────────────────────────────────────── */
+
+/* ── Auth ──────────────────────────────────────────────────────────────────
+   Auth routes (login, register, logout, me) must be accessible even when a
+   cookie is present but the request lacks Sec-Fetch-Site/Origin/Referer
+   headers (e.g., mobile browsers, API clients, or a user logging in from a
+   second device). The requireSameOrigin check applies only to state-changing
+   routes that *use* an established session, not to the routes that *create*
+   or *end* one.
+   ------------------------------------------------------------------------ */
 router.use('/auth', authRoutes);
+
+/* CSRF protection for all other state-changing routes. */
+router.use(requireSameOrigin);
 
 /* ── Account ─────────────────────────────────────────────────────────────── */
 router.get('/me', requireAuth, accountCtrl.getAccountSummary);
