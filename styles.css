@@ -59,6 +59,40 @@ button,input,textarea {
   text-transform:uppercase;
   white-space:nowrap;
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+   Typographic Brand Wordmark — ASTROVETRO
+   ──────────────────────────────────────────────────────────────────────────
+   Reusable text-based wordmark component for all brand touchpoints.
+   Size variants controlled via modifier classes. */
+.brand-wordmark {
+  font: 400 clamp(24px, 3.5vw, 36px) 'Cormorant Garamond';
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--white);
+  text-decoration: none;
+  display: inline-block;
+  line-height: 1.1;
+}
+.brand-wordmark--desktop {
+  font-size: clamp(28px, 3.5vw, 36px);
+}
+.brand-wordmark--mobile {
+  font-size: clamp(20px, 3.5vw, 28px);
+}
+.brand-wordmark--footer {
+  font-size: clamp(24px, 3vw, 32px);
+  color: var(--white);
+}
+.text-wordmark {
+  font: 400 clamp(20px, 3vw, 32px) 'Cormorant Garamond';
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--white);
+  display: inline-block;
+}
 nav {
   display:flex;
   gap:30px;
@@ -623,9 +657,10 @@ footer {
   min-height:300px;
 }
 .footer-logo {
-  font:400 28px 'Cormorant Garamond';
-  letter-spacing:.14em;
-  text-transform:uppercase;
+  display: inline-block;
+}
+.footer-logo .brand-wordmark {
+  color: var(--white);
 }
 footer p,footer a {
   color:var(--sage);
@@ -684,8 +719,9 @@ footer p,footer a {
   .site-header {
     padding:0 5vw;
   }
-  .logo {
-    font-size:22px;
+  .logo .brand-wordmark,
+  .logo .text-wordmark {
+    font-size: clamp(20px, 3.5vw, 26px);
   }
   .hero-content {
     padding:85px 5vw 55px;

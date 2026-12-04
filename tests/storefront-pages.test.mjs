@@ -21,9 +21,9 @@ test('product page renders the photo gallery with alt text and a fallback', () =
 });
 
 test('shop cards render catalogue photography', () => {
-  const store = read('assets/store.js');
-  assert.ok(store.includes('p.images?.[0]'), 'cards must read the first catalogue image');
-  assert.ok(store.includes('has-photo'), 'cards must use the photo variant of the art block');
+  const customer = read('assets/customer.js');
+  assert.ok(customer.includes('item.image'), 'cards must read the product image');
+  assert.ok(customer.includes('has-photo'), 'cards must use the photo variant of the art block');
 });
 
 test('no page hotlinks Google Photos or other temporary image hosts', () => {

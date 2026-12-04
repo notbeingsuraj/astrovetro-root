@@ -116,14 +116,36 @@ window.AV = window.AV || {};
     const logoHTML = isHomepage
       ? BRAND.textWordmark()
       : BRAND.logo('wordmarkWhite', 'desktop');
+      .join('');
+    /* The backend returns `name`, so the initial is taken from whichever field
+       is present. A stale cached user must not decide the header's appearance —
+       this re-renders on the auth channel once the real session is known.
+       It now only names the control in its title; the glyph is the same
+       outline account icon either way, so signing in does not change the
+       shape of the header row. */
+    const initial = AV.user?.name?.[0] ?? AV.user?.email?.[0] ?? null;
+    /* .header-inner carries the same max-width and padding as the page body,
+       so the logo starts on the same vertical line as every page heading. */
+    // Use text-based wordmark for homepage header, graphical logo (white variant) for other pages
+    const isHomepage = page('home.html') || page('index.html');
+    const logoHTML = isHomepage
+      ? BRAND.textWordmark()
+      : BRAND.logo('wordmarkWhite', 'desktop');
     return `
 <div class="header-inner">
 <a href="/home.html" class="logo" aria-label="Astro Vetro — Home">${logoHTML}</a>
-<button class="icon menu" id="menuBtn" aria-label="Menu" aria-expanded="false" aria-controls="siteNav">${icon('menu')}</button>
+<button class="icon menu" id="menuBtn" aria-label="Menu" aria-expanded="false" aria-controls="mobileNav">${icon('menu')}</button>
 <nav id="siteNav">${links}
   <a class="mobile-auth-link" href="${AV.user ? '/account.html' : '/signin.html'}">${AV.user ? 'My account' : 'Sign in'}</a>
   ${AV.user ? '' : '<a class="mobile-auth-link" href="/signup.html">Create account</a>'}
 </nav>
+<!-- Mobile navigation drawer -->
+<div id="mobileNav" class="mobile-nav" aria-hidden="true">
+  <nav>${links}
+    <a class="mobile-auth-link" href="${AV.user ? '/account.html' : '/signin.html'}">${AV.user ? 'My account' : 'Sign in'}</a>
+    ${AV.user ? '' : '<a class="mobile-auth-link" href="/signup.html">Create account</a>'}
+  </nav>
+</div>
 <div class="header-actions">
   <a class="icon" href="/shop.html?focus=1" aria-label="Search" title="Search">${icon('search')}</a>
   <a class="icon" href="/wishlist.html" aria-label="Saved pieces" title="Saved pieces">${icon('heart')}<span class="cart-badge" data-wishlist-badge></span></a>
@@ -205,15 +227,15 @@ window.AV = window.AV || {};
        wire this, so the aria state is driven from one place rather than left to
        drift out of sync with the class it describes. */
     const setNavOpen = (open) => {
-      AV.qs('#siteNav')?.classList.toggle('mobile-open', open);
+      AV.qs('#mobileNav')?.classList.toggle('mobile-open', open);
       AV.qs('#menuBtn')?.setAttribute('aria-expanded', String(open));
     };
     const wireNavToggle = () => {
       AV.qs('#menuBtn')?.addEventListener('click', () =>
-        setNavOpen(!AV.qs('#siteNav')?.classList.contains('mobile-open')));
+        setNavOpen(!AV.qs('#mobileNav')?.classList.contains('mobile-open')));
     };
     wireNavToggle();
-    AV.qs('#siteNav')?.querySelectorAll('a').forEach((a) =>
+    AV.qs('#mobileNav')?.querySelectorAll('a').forEach((a) =>
       a.addEventListener('click', () => setNavOpen(false)));
     /* Escape closes the panel and returns focus to the control that opened it,
        so a keyboard visitor is not stranded inside the collapsed nav. */
@@ -854,6 +876,58 @@ window.AV = window.AV || {};
     }
     link.setAttribute('href', AV.absolute(url || location.pathname + location.search));
   };
+
+  /* ── Product Card Renderer ───────────────────────────────────────────
+     Shared across home, shop, product (related), and ritual pages.
+     Receives a product object and optional index, returns HTML string.
+     The CSS in app.css expects:
+       .product-card (flex column)
+       .product-card .art-link (block link wrapper)
+       .product-card .art (image container, with .has-photo or gradient class)
+       .product-card .nm (name element)
+       .product-card .price (price element)
+       .product-card .stock (stock badge)
+       .product-card .card-actions (button container)
+       .art.has-photo (photo background)
+       .art (gradient fallback)
+       .product-card.is-busy (busy state) */
+  function productCard(p, i = 0) {
+    const img = p.images && p.images[0]
+      ? `<div class="art has-photo" style="background-image:url('${AV.cssUrl(p.images[0])}')" role="img" aria-label="${AV.esc(p.name)}"></div>`
+      : `<div class="art ${AV.art(i)}" role="img" aria-label="${AV.esc(p.name)}"></div>`;
+
+    const href = p.slug ? `/product.html?slug=${encodeURIComponent(p.slug)}` : null;
+    const name = p.name
+      ? (p.slug ? `<a href="/product.html?slug=${encodeURIComponent(p.slug)}">${AV.esc(p.name)}</a>` : AV.esc(p.name))
+      : 'Unnamed';
+
+    const price = p.salePrice != null && p.salePrice < p.price
+      ? `<span class="sale-price">${AV.formatPrice(p.salePrice)}</span><span class="muted price"> ${AV.formatPrice(p.price)}</span>`
+      : (p.price != null ? AV.formatPrice(p.price) : '—');
+
+    const stock = p.availability
+      ? `<span class="stock">${AV.esc(p.stock != null ? `${p.stock} in stock` : 'In stock')}</span>`
+      : '<span class="stock sold">Sold out</span>';
+
+    const rating = p.rating
+      ? `<div class="rating">${'★'.repeat(Math.round(p.rating))}<b> ${Number(p.rating).toFixed(1)}</b> · ${p.reviewCount || 0} reviews</div>`
+      : '';
+
+    return `
+<div class="product-card" data-slug="${AV.esc(p.slug || '')}" data-id="${AV.esc(p.id || '')}">
+  <a class="art-link" href="${AV.esc(href || '#')}" aria-label="${AV.esc(p.name)}">${img}</a>
+  <div class="card-body">
+    <p class="nm">${name}</p>
+    ${rating}
+    <div class="price">${price}</div>
+    ${stock}
+    ${p.shortDescription ? `<p class="short-desc">${AV.esc(p.shortDescription)}</p>` : ''}
+    <div class="card-actions">
+      <button class="btn btn-light btn-product" data-add="${AV.esc(p.id || p._id || '')}" data-slug="${AV.esc(p.slug || '')}" data-name="${AV.esc(p.name)}" data-price="${p.price}" ${p.availability ? '' : 'disabled'}>Add to bag</button>
+      <button class="icon icon-save" data-save="${AV.esc(p.id || p._id || '')}" aria-pressed="false" aria-label="Save ${AV.esc(p.name)} to wishlist">♥</button>
+    </div>
+  </div>`;
+  }
 
   /* ── Boot ─────────────────────────────────────────────────────────── */
   AV.boot = (opts = {}) => {
