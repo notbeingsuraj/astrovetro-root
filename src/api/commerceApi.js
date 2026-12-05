@@ -53,161 +53,6 @@ const router = Router();
 
 const ok = (res, data, meta = {}) => res.json({ success: true, data, meta });
 
-/* ── Diagnostics ─────────────────────────────────────────────────────────────
-   Protected diagnostic endpoints for production troubleshooting.
-   ------------------------------------------------------------------------ */
-router.get('/_diag/db', async (_req, res) => {
-  try {
-    const readyState = mongoose.connection.readyState;
-    let stateStr;
-    switch (readyState) {
-      case 0: stateStr = 'disconnected'; break;
-      case 1: stateStr = 'connected'; break;
-      case 2: stateStr = 'connecting'; break;
-      case 3: stateStr = 'disconnecting'; break;
-      default: stateStr = 'unknown';
-    }
-    
-    // Try to get database info if connected
-    let dbName = 'unknown';
-    let dbHost = 'unknown';
-    let collections = [];
-    let userCount = 0;
-    let adminExists = false;
-    
-    if (readyState === 1) {
-      dbName = mongoose.connection.name || 'unknown';
-      dbHost = mongoose.connection.host || 'unknown';
-      try {
-        collections = await mongoose.connection.db.listCollections().toArray();
-        const User = mongoose.model('User');
-        userCount = await User.countDocuments();
-        const admin = await User.findOne({ email: 'admin@astrovetro.com' }).select('+passwordHash');
-        adminExists = !!admin;
-      } catch (e) {
-        // ignore
-      }
-    }
-    
-    res.json({
-      success: true,
-      data: {
-        timestamp: new Date().toISOString(),
-        instanceId: process.env.VERCEL_INVOCATION_ID || process.env.AWS_LAMBDA_FUNCTION_NAME || `local-${process.pid}`,
-        database: {
-          readyState,
-          status: stateStr,
-          name: dbName,
-          host: dbHost,
-          configured: !!process.env.DATABASE_URL || !!process.env.MONGODB_URI,
-        },
-        collections: collections.map(c => c.name),
-        userCount,
-        adminExists,
-        env: {
-          nodeEnv: process.env.NODE_ENV,
-          vercel: process.env.VERCEL,
-          vercelEnv: process.env.VERCEL_ENV,
-        }
-      }
-    });
-  } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: 'Diagnostic failed',
-      error: { code: 'DIAG_ERROR', message: err.message }
-    });
-  }
-});
-
-/* Trace a login attempt with correlation ID - returns detailed flow info */
-router.post('/_diag/login-trace', async (req, res) => {
-  const correlationId = crypto.randomUUID();
-  const trace = {
-    correlationId,
-    timestamp: new Date().toISOString(),
-    steps: []
-  };
-  
-  const addStep = (step, details) => {
-    trace.steps.push({ step, timestamp: new Date().toISOString(), ...details });
-  };
-  
-  try {
-    addStep('request_received', { bodyKeys: Object.keys(req.body || {}) });
-    
-    const { email, password } = req.body || {};
-    if (!email || !password) {
-      addStep('validation_failed', { reason: 'missing_email_or_password' });
-      return res.status(400).json({ success: false, trace });
-    }
-    
-    addStep('validation_passed', { email: email.toLowerCase() });
-    
-    // Check database connection
-    const readyState = mongoose.connection.readyState;
-    addStep('db_state_check', { readyState, status: getDbStatus(readyState) });
-    
-    if (readyState !== 1) {
-      addStep('db_not_ready', { message: 'Database not connected' });
-      return res.status(503).json({ success: false, trace });
-    }
-    
-    addStep('db_ready', { dbName: mongoose.connection.name, dbHost: mongoose.connection.host });
-    
-    // Lookup user
-    const User = mongoose.model('User');
-    addStep('user_lookup_start', { email: email.toLowerCase() });
-    
-    const user = await User.findOne({ email: email.toLowerCase() }).select('+passwordHash');
-    
-    if (!user) {
-      addStep('user_not_found', { email: email.toLowerCase() });
-      // Still run dummy comparison for constant-time
-      await User.verifyAgainstNothing(password);
-      addStep('dummy_comparison_done');
-      return res.status(401).json({ 
-        success: false, 
-        message: 'That email and password do not match.',
-        trace 
-      });
-    }
-    
-    addStep('user_found', { 
-      userId: user._id.toString(), 
-      role: user.role,
-      hasHash: !!user.passwordHash,
-      hashPrefix: user.passwordHash ? user.passwordHash.substring(0, 7) : null
-    });
-    
-    // Verify password
-    addStep('password_verify_start');
-    const okPassword = await user.verifyPassword(password);
-    addStep('password_verify_done', { result: okPassword });
-    
-    if (!okPassword) {
-      addStep('password_mismatch');
-      return res.status(401).json({ 
-        success: false, 
-        message: 'That email and password do not match.',
-        trace 
-      });
-    }
-    
-    addStep('password_match');
-    
-    // If we get here, login would succeed
-    // But we don't actually create session - this is just a trace
-    addStep('trace_complete', { wouldSucceed: true });
-    
-    return res.json({ success: true, trace });
-    
-  } catch (err) {
-    addStep('error', { message: err.message, stack: err.stack });
-    return res.status(500).json({ success: false, trace });
-  }
-});
-
 /* ── Catalogue reads ─────────────────────────────────────────────────────────
    The same routes and the same envelope as staticApi.js, answered from the
    database. Nothing in the storefront branches on which one is live.
@@ -361,6 +206,163 @@ router.post('/webhooks/cashfree', express.raw({ type: 'application/json', limit:
 /* Everything below this line is a normal JSON API called by our own pages. */
 router.use(express.json({ limit: '64kb' }));
 router.use(express.urlencoded({ extended: false, limit: '64kb' }));
+
+
+/* ── Diagnostics ─────────────────────────────────────────────────────────────
+   Protected diagnostic endpoints for production troubleshooting.
+   These MUST come after express.json() so request bodies are parsed.
+   ------------------------------------------------------------------------ */
+router.get('/_diag/db', async (_req, res) => {
+  try {
+    const readyState = mongoose.connection.readyState;
+    let stateStr;
+    switch (readyState) {
+      case 0: stateStr = 'disconnected'; break;
+      case 1: stateStr = 'connected'; break;
+      case 2: stateStr = 'connecting'; break;
+      case 3: stateStr = 'disconnecting'; break;
+      default: stateStr = 'unknown';
+    }
+    
+    // Try to get database info if connected
+    let dbName = 'unknown';
+    let dbHost = 'unknown';
+    let collections = [];
+    let userCount = 0;
+    let adminExists = false;
+    
+    if (readyState === 1) {
+      dbName = mongoose.connection.name || 'unknown';
+      dbHost = mongoose.connection.host || 'unknown';
+      try {
+        collections = await mongoose.connection.db.listCollections().toArray();
+        const User = mongoose.model('User');
+        userCount = await User.countDocuments();
+        const admin = await User.findOne({ email: 'admin@astrovetro.com' }).select('+passwordHash');
+        adminExists = !!admin;
+      } catch (e) {
+        // ignore
+      }
+    }
+    
+    res.json({
+      success: true,
+      data: {
+        timestamp: new Date().toISOString(),
+        instanceId: process.env.VERCEL_INVOCATION_ID || process.env.AWS_LAMBDA_FUNCTION_NAME || `local-${process.pid}`,
+        database: {
+          readyState,
+          status: stateStr,
+          name: dbName,
+          host: dbHost,
+          configured: !!process.env.DATABASE_URL || !!process.env.MONGODB_URI,
+        },
+        collections: collections.map(c => c.name),
+        userCount,
+        adminExists,
+        env: {
+          nodeEnv: process.env.NODE_ENV,
+          vercel: process.env.VERCEL,
+          vercelEnv: process.env.VERCEL_ENV,
+        }
+      }
+    });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: 'Diagnostic failed',
+      error: { code: 'DIAG_ERROR', message: err.message }
+    });
+  }
+});
+
+/* Trace a login attempt with correlation ID - returns detailed flow info */
+router.post('/_diag/login-trace', async (req, res) => {
+  const correlationId = crypto.randomUUID();
+  const trace = {
+    correlationId,
+    timestamp: new Date().toISOString(),
+    steps: []
+  };
+  
+  const addStep = (step, details) => {
+    trace.steps.push({ step, timestamp: new Date().toISOString(), ...details });
+  };
+  
+  try {
+    addStep('request_received', { bodyKeys: Object.keys(req.body || {}) });
+    
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      addStep('validation_failed', { reason: 'missing_email_or_password' });
+      return res.status(400).json({ success: false, trace });
+    }
+    
+    addStep('validation_passed', { email: email.toLowerCase() });
+    
+    // Check database connection
+    const readyState = mongoose.connection.readyState;
+    addStep('db_state_check', { readyState, status: getDbStatus(readyState) });
+    
+    if (readyState !== 1) {
+      addStep('db_not_ready', { message: 'Database not connected' });
+      return res.status(503).json({ success: false, trace });
+    }
+    
+    addStep('db_ready', { dbName: mongoose.connection.name, dbHost: mongoose.connection.host });
+    
+    // Lookup user
+    const User = mongoose.model('User');
+    addStep('user_lookup_start', { email: email.toLowerCase() });
+    
+    const user = await User.findOne({ email: email.toLowerCase() }).select('+passwordHash');
+    
+    if (!user) {
+      addStep('user_not_found', { email: email.toLowerCase() });
+      // Still run dummy comparison for constant-time
+      await User.verifyAgainstNothing(password);
+      addStep('dummy_comparison_done');
+      return res.status(401).json({ 
+        success: false, 
+        message: 'That email and password do not match.',
+        trace 
+      });
+    }
+    
+    addStep('user_found', { 
+      userId: user._id.toString(), 
+      role: user.role,
+      hasHash: !!user.passwordHash,
+      hashPrefix: user.passwordHash ? user.passwordHash.substring(0, 7) : null
+    });
+    
+    // Verify password
+    addStep('password_verify_start');
+    const okPassword = await user.verifyPassword(password);
+    addStep('password_verify_done', { result: okPassword });
+    
+    if (!okPassword) {
+      addStep('password_mismatch');
+      return res.status(401).json({ 
+        success: false, 
+        message: 'That email and password do not match.',
+        trace 
+      });
+    }
+    
+    addStep('password_match');
+    
+    // If we get here, login would succeed
+    // But we don't actually create session - this is just a trace
+    addStep('trace_complete', { wouldSucceed: true });
+    
+    return res.json({ success: true, trace });
+    
+  } catch (err) {
+    addStep('error', { message: err.message, stack: err.stack });
+    return res.status(500).json({ success: false, trace });
+  }
+});
 
 
 /* ── Auth ──────────────────────────────────────────────────────────────────
