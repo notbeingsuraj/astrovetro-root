@@ -208,6 +208,86 @@ router.use(express.json({ limit: '64kb' }));
 router.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
 
+/* ── Admin password reset (one-time, protected by MIGRATION_SECRET) ──────────
+   This endpoint allows resetting the admin password in production.
+   Requires MIGRATION_SECRET header for authorization.
+   ------------------------------------------------------------------------ */
+router.post('/_diag/admin-reset-password', async (req, res) => {
+  // Check authorization
+  const providedSecret = req.headers['x-migration-secret'];
+  const expectedSecret = process.env.MIGRATION_SECRET;
+  
+  if (!expectedSecret || providedSecret !== expectedSecret) {
+    return res.status(403).json({
+      success: false,
+      message: 'Forbidden: Invalid or missing migration secret',
+      error: { code: 'FORBIDDEN' }
+    });
+  }
+  
+  try {
+    const { email, newPassword } = req.body || {};
+    
+    if (!email || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and newPassword are required',
+        error: { code: 'VALIDATION_ERROR' }
+      });
+    }
+    
+    if (newPassword.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 8 characters',
+        error: { code: 'VALIDATION_ERROR' }
+      });
+    }
+    
+    const User = mongoose.model('User');
+    const user = await User.findOne({ email: email.toLowerCase() }).select('+passwordHash');
+    
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'Admin account not found',
+        error: { code: 'NOT_FOUND' }
+      });
+    }
+    
+    if (user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Account is not an admin',
+        error: { code: 'FORBIDDEN' }
+      });
+    }
+    
+    // Update password hash (will be hashed by pre-save hook)
+    user.passwordHash = newPassword;
+    user.tokenVersion = (user.tokenVersion || 0) + 1; // Invalidate existing sessions
+    await user.save({ validateBeforeSave: false });
+    
+    return res.json({
+      success: true,
+      message: 'Admin password reset successfully',
+      data: {
+        email: user.email,
+        userId: user._id.toString(),
+        tokenVersion: user.tokenVersion
+      }
+    });
+    
+  } catch (err) {
+    console.error('[admin-reset-password] error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to reset password',
+      error: { code: 'INTERNAL_ERROR' }
+    });
+  }
+});
+
 /* ── Diagnostics ─────────────────────────────────────────────────────────────
    Protected diagnostic endpoints for production troubleshooting.
    These MUST come after express.json() so request bodies are parsed.
