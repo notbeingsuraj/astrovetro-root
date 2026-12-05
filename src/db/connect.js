@@ -175,6 +175,29 @@ async function attemptConnection(operationId, retryIndex) {
     sanitizedHost = url.hostname;
   } catch (_) { /* ignore */ }
 
+  /* Determine TLS settings from connection string.
+     - mongodb+srv:// always requires TLS
+     - mongodb://localhost or 127.0.0.1 typically does not
+     - Production Atlas clusters require TLS
+     - Allow override via DATABASE_TLS env var */
+  let useTLS = true;
+  try {
+    const url = new URL(env.databaseUrl);
+    const isLocalHost = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
+    const isSrv = url.protocol === 'mongodb+srv:';
+    const explicitTLS = process.env.DATABASE_TLS;
+    
+    if (explicitTLS !== undefined) {
+      useTLS = explicitTLS === '1' || explicitTLS.toLowerCase() === 'true';
+    } else if (isLocalHost && !isSrv) {
+      useTLS = false;
+    } else {
+      useTLS = true;
+    }
+  } catch (_) {
+    useTLS = true;
+  }
+
   const connectionOptions = {
     serverSelectionTimeoutMS: 30000,
     maxPoolSize: 10,
@@ -185,10 +208,14 @@ async function attemptConnection(operationId, retryIndex) {
     heartbeatFrequencyMS: 10000,
     retryWrites: true,
     retryReads: true,
-    tls: true,
+    tls: useTLS,
     tlsAllowInvalidCertificates: false,
     tlsAllowInvalidHostnames: false,
   };
+  
+  if (!useTLS) {
+    logStructured('info', 'db_tls_disabled_for_local_connection', { host: sanitizedHost });
+  }
 
   const start = Date.now();
 
