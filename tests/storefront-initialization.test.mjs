@@ -37,39 +37,29 @@ describe('Storefront Initialization', () => {
     });
   });
 
-  describe('BRAND object in store.js', () => {
-    it('should have logo function', () => {
-      assert.ok(storeSource.includes('logo: function'), 'BRAND should have logo function');
+  describe('Text-only brand identity', () => {
+    it('should render the exact ASTROVETRO wordmark', () => {
+      assert.ok(storeSource.includes("'<span class=\"text-wordmark\">ASTROVETRO</span>'"));
     });
 
-    it('should use AV.esc not this.esc for src attribute', () => {
-      // This is the core fix: AV.esc(src) instead of this.esc(src)
-      assert.ok(storeSource.includes('AV.esc(src)'), 'Should use AV.esc(src)');
-      assert.ok(!storeSource.includes('this.esc(src)'), 'Should NOT use this.esc(src)');
+    it('should not reference graphical logo assets or image rendering', () => {
+      assert.ok(!storeSource.includes('astrovetro-wordmark.png'));
+      assert.ok(!storeSource.includes('astrovetro-symbol.png'));
+      assert.ok(!storeSource.includes('<img'));
+      assert.ok(!storeSource.includes('BRAND.logo'));
     });
 
-    it('should use AV.esc not this.esc for alt attribute', () => {
-      // This is the core fix: AV.esc(this.alt) instead of this.esc(this.alt)
-      assert.ok(storeSource.includes('AV.esc(this.alt)'), 'Should use AV.esc(this.alt)');
-      assert.ok(!storeSource.includes('this.esc(this.alt)'), 'Should NOT use this.esc(this.alt)');
-    });
-
-    it('should have correct logo asset paths', () => {
-      assert.ok(storeSource.includes('astrovetro-wordmark.png'), 'Should reference wordmark');
-      assert.ok(storeSource.includes('astrovetro-symbol.png'), 'Should reference symbol');
-    });
-
-    it('should have width configurations for desktop, mobile, footer', () => {
-      assert.ok(storeSource.includes('desktop:'), 'Should have desktop widths');
-      assert.ok(storeSource.includes('mobile:'), 'Should have mobile widths');
-      assert.ok(storeSource.includes('footer:'), 'Should have footer widths');
+    it('should use the same text wordmark for all viewport sizes', () => {
+      assert.ok(storeSource.includes('const logoHTML = BRAND.textWordmark()'));
+      assert.ok(storeSource.includes('const footerLogo = BRAND.textWordmark()'));
+      assert.ok(!storeSource.includes('window.innerWidth'));
     });
   });
 
   describe('Header initialization chain', () => {
-    it('should have headerHTML function that calls BRAND.logo', () => {
+    it('should have headerHTML function that calls the text wordmark', () => {
       assert.ok(storeSource.includes('headerHTML'), 'Should have headerHTML function');
-      assert.ok(storeSource.includes('BRAND.logo'), 'headerHTML should call BRAND.logo');
+      assert.ok(storeSource.includes('BRAND.textWordmark'), 'headerHTML should call BRAND.textWordmark');
     });
 
     it('should have mount function that calls headerHTML', () => {
@@ -84,32 +74,9 @@ describe('Storefront Initialization', () => {
   });
 
   describe('Footer initialization', () => {
-    it('should have footerHTML function that calls BRAND.logo', () => {
+    it('should have footerHTML function that calls the text wordmark', () => {
       assert.ok(storeSource.includes('footerHTML'), 'Should have footerHTML function');
-      assert.ok(storeSource.includes('BRAND.logo'), 'footerHTML should call BRAND.logo');
-      // Verify it calls with 'footer' size
-      assert.ok(storeSource.includes('footer'), 'footerHTML should use footer size');
-    });
-  });
-
-  describe('Original bug regression', () => {
-    it('should not contain the buggy pattern this.esc()', () => {
-      // This is the exact error from production:
-      // Uncaught TypeError: this.esc is not a function
-      //     at logo (store.js:32)
-      //     at headerHTML (store.js:102)
-      //     at mount (store.js:182)
-      //     at boot (store.js:844)
-      
-      // The fix changes this.esc to AV.esc in BRAND.logo
-      assert.ok(!storeSource.includes('this.esc('), 'Should not use this.esc() anywhere');
-    });
-
-    it('should use AV.esc for all escaping in BRAND.logo', () => {
-      // Verify both src and alt use AV.esc by checking the full source
-      // The logo function is at a known location
-      assert.ok(storeSource.includes('AV.esc(src)'), 'Logo should escape src with AV.esc');
-      assert.ok(storeSource.includes('AV.esc(this.alt)'), 'Logo should escape alt with AV.esc');
+      assert.ok(storeSource.includes('const footerLogo = BRAND.textWordmark()'), 'footerHTML should use text wordmark');
     });
   });
 

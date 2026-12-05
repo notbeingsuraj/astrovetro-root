@@ -13,15 +13,8 @@
 
   <rect width="1200" height="630" fill="url(#bg)"/>
 
-  <!-- quiet faceted mark, echoing the cabinet door -->
-  <g transform="translate(88 128)">
-    <path d="M60 0 L118 34 L118 108 Q118 140 60 166 Q2 140 2 108 L2 34 Z"
-          fill="none" stroke="#f1ead8" stroke-width="3" stroke-linejoin="round" opacity=".9"/>
-    <path d="M60 46 L60 122 M27 80 L93 80" stroke="#c4967a" stroke-width="3" stroke-linecap="round"/>
-  </g>
-
-  <text x="88" y="392" font-family="Georgia, 'Times New Roman', serif" font-size="82"
-        fill="#f1ead8" letter-spacing="1">Astro Vetro</text>
+  <text x="88" y="300" font-family="Georgia, 'Times New Roman', serif" font-size="82"
+        fill="#f1ead8" letter-spacing="1">ASTROVETRO</text>
   <text x="88" y="452" font-family="Helvetica, Arial, sans-serif" font-size="27"
         fill="#c9c2ae" letter-spacing="3.4">CRYSTALS · TAROT · RITUAL OBJECTS</text>
 
