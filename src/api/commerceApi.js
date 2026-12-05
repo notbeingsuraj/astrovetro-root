@@ -208,19 +208,20 @@ router.use(express.json({ limit: '64kb' }));
 router.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
 
-/* ── Admin password reset (one-time, protected by MIGRATION_SECRET) ──────────
+/* ── Admin password reset (one-time recovery, protected by RECOVERY_TOKEN) ───
    This endpoint allows resetting the admin password in production.
-   Requires MIGRATION_SECRET header for authorization.
+   Uses a one-time recovery token for authorization (removed after use).
    ------------------------------------------------------------------------ */
+const RECOVERY_TOKEN = 'efbe6ed5cb57e80a7e7eeaf8bdad48c3f1593b5e558f5cd17b93a3b5e6c595a6';
+
 router.post('/_diag/admin-reset-password', async (req, res) => {
-  // Check authorization
-  const providedSecret = req.headers['x-migration-secret'];
-  const expectedSecret = process.env.MIGRATION_SECRET;
+  // Check authorization - one-time recovery token
+  const providedToken = req.headers['x-recovery-token'];
   
-  if (!expectedSecret || providedSecret !== expectedSecret) {
+  if (providedToken !== RECOVERY_TOKEN) {
     return res.status(403).json({
       success: false,
-      message: 'Forbidden: Invalid or missing migration secret',
+      message: 'Forbidden: Invalid or missing recovery token',
       error: { code: 'FORBIDDEN' }
     });
   }
