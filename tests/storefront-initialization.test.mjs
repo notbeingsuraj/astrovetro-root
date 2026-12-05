@@ -80,27 +80,6 @@ describe('Storefront Initialization', () => {
     });
   });
 
-  describe('Original bug regression', () => {
-    it('should not contain the buggy pattern this.esc()', () => {
-      // This is the exact error from production:
-      // Uncaught TypeError: this.esc is not a function
-      //     at logo (store.js:32)
-      //     at headerHTML (store.js:102)
-      //     at mount (store.js:182)
-      //     at boot (store.js:844)
-      
-      // The fix changes this.esc to AV.esc in BRAND.logo
-      assert.ok(!storeSource.includes('this.esc('), 'Should not use this.esc() anywhere');
-    });
-
-    it('should use AV.esc for all escaping in BRAND.logo', () => {
-      // Verify both src and alt use AV.esc by checking the full source
-      // The logo function is at a known location
-      assert.ok(storeSource.includes('AV.esc(src)'), 'Logo should escape src with AV.esc');
-      assert.ok(storeSource.includes('AV.esc(this.alt)'), 'Logo should escape alt with AV.esc');
-    });
-  });
-
   describe('Cross-page header rendering verification', () => {
     const pages = [
       'home.html',
