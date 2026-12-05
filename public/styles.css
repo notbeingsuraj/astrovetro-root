@@ -1051,6 +1051,11 @@ footer {
 /* ──────────────────────────────────────────────────────────────────────────
    Filter Drawer / Panel
    ------------------------------------------------------------------------ */
+/* The drawer must respect the HTML hidden attribute. Its base display:flex and mobile transform rules otherwise expose it on first paint. */
+.filter-drawer[hidden] {
+  display: none;
+}
+
 .filter-drawer {
   position: fixed;
   inset: 0;
