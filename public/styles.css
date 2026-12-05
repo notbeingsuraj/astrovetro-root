@@ -87,11 +87,6 @@ button,input,textarea {
   display:inline-flex;
   align-items:center;
 }
-.logo img {
-  height:auto;
-  max-height:48px;
-  width:auto;
-}
 .text-wordmark {
   font:400 29px 'Cormorant Garamond';
   letter-spacing:.14em;
