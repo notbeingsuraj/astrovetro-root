@@ -7,44 +7,12 @@ window.AV = window.AV || {};
   const CART_KEY = 'av_cart';
   const USER_KEY = 'av_user';
 
-  /* ──────────────────────────────────────────────────────────────────────────
-     Brand Assets — Centralized Logo System
-     ──────────────────────────────────────────────────────────────────────────
-     Logo variants:
-     - Wordmark (astrovetro-wordmark.png): Full "Astro Vetro" wordmark for primary branding
-     - Symbol (astrovetro-symbol.png): Compact symbol for icon-only placements
-     Both are transparent PNGs with preserved aspect ratios.
-     White variants are generated via CSS filter on the base images.
-     ────────────────────────────────────────────────────────────────────────── */
+  /* Text-only brand identity. Every viewport and shared page uses the same wordmark. */
   const BRAND = {
-    wordmark: '/assets/img/brand/astrovetro-wordmark.png',
-    symbol: '/assets/img/brand/astrovetro-symbol.png',
-    alt: 'Astro Vetro',
-    widths: {
-      desktop: { wordmark: 160, symbol: 36 },
-      mobile: { wordmark: 120, symbol: 28 },
-      footer: { wordmark: 140, symbol: 32 },
-    },
-    /* Generate logo HTML for different contexts.
-       White variants use CSS filter to invert the base image to white. */
-    logo: function (variant, size) {
-      const isWhite = variant.endsWith('White');
-      const baseVariant = variant.replace('White', '');
-      const src = this[baseVariant] || this.wordmark;
-      const width = this.widths[size]?.[baseVariant] || this.widths.desktop[baseVariant];
-      const height = Math.round(width * (baseVariant === 'symbol' ? 1 : 0.5)); // wordmark ~2:1, symbol ~1:1
-      const filterStyle = isWhite ? 'filter:brightness(0) invert(1);' : '';
-      return `<img src="${AV.esc(src)}" alt="${AV.esc(this.alt)}" width="${width}" height="${height}" loading="lazy" decoding="async" style="width:${width}px;height:${height}px;object-fit:contain;${filterStyle}">`;
-    },
-    /* Generate text-based wordmark for homepage header */
     textWordmark: function () {
-      return `<span class="text-wordmark" aria-label="Astro Vetro">ASTROVETRO</span>`;
+      return '<span class="text-wordmark">ASTROVETRO</span>';
     },
   };
-  BRAND.alt = 'Astro Vetro';
-
-  /* Expose BRAND through AV namespace for cross-module access (e.g., admin.js) */
-  AV.brand = BRAND;
 
   /* Navigation links used by headerHTML() — single source of truth */
   const nav = [
@@ -102,19 +70,7 @@ window.AV = window.AV || {};
         return `<a href="${href}"${on ? ' class="on"' : ''}>${label}</a>`;
       })
       .join('');
-    /* .header-inner carries the same max-width and padding as the page body,
-       so the logo starts on the same vertical line as every page heading. */
-    // Use text-based wordmark on mobile (phone view), graphical logo on desktop
-    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-    const logoHTML = isMobile
-      ? BRAND.textWordmark()
-      : BRAND.logo('wordmarkWhite', 'desktop');
-    /* The backend returns `name`, so the initial is taken from whichever field
-       is present. A stale cached user must not decide the header's appearance —
-       this re-renders on the auth channel once the real session is known.
-       It now only names the control in its title; the glyph is the same
-       outline account icon either way, so signing in does not change the
-       shape of the header row. */
+    const logoHTML = BRAND.textWordmark();
     const initial = AV.user?.name?.[0] ?? AV.user?.email?.[0] ?? null;
     return `
 <div class="header-inner">
@@ -149,7 +105,7 @@ window.AV = window.AV || {};
   function footerHTML() {
     const y = new Date().getFullYear();
     /* Every link here is a real route. */
-    const footerLogo = BRAND.logo('wordmark', 'footer');
+    const footerLogo = BRAND.textWordmark();
     return `
 <div class="footer-grid">
   <div class="footer-col footer-brand">
