@@ -39,6 +39,7 @@ import addressRoutes from '../routes/addresses.js';
 import orderRoutes from '../routes/orders.js';
 import checkoutRoutes from '../routes/checkout.js';
 import adminRoutes from '../routes/admin.js';
+import themeRoutes from '../routes/theme.js';
 import contactRoutes from '../routes/contact.js';
 import newsletterRoutes from '../routes/newsletter.js';
 import migrateImagesRouter from '../api/migrate-images.js';
@@ -480,6 +481,7 @@ router.use('/import-whatsapp-products', importWhatsAppProductsRouter);
 router.use('/update-product-status', updateProductStatusRouter);
 router.use('/admin', adminRoutes);
 
+router.use('/public/theme', themeRoutes);
 /* ── Fallbacks ─────────────────────────────────────────────────────────────
    An unknown /api path must not fall through to the static handler, which
    would answer it with a page of HTML and a 200.

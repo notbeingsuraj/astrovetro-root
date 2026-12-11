@@ -33,6 +33,7 @@ const TABS = [
   ['blog', 'Blog'],
   ['content', 'Website Content'],
   ['reports', 'Reports'],
+  ['theme', 'Appearance & Theme'],
   ['users', 'Admin Users'],
   ['audit', 'Audit Log'],
   ['settings', 'Settings'],
@@ -302,6 +303,7 @@ const VIEWS = {
   blog,
   content,
   reports,
+  theme,
   users,
   audit,
   settings,
@@ -2588,6 +2590,27 @@ async function content(pane) {
   } catch (e) {
     fail(pane, e);
   }
+}
+
+/* ── Appearance & Theme ───────────────────────────────────────────── */
+async function theme(pane) {
+  if (typeof AV.themeEditor === 'undefined') {
+    /* Load theme-editor module dynamically if not already loaded */
+    await loadScript('/assets/theme-editor.js');
+  }
+  AV.themeEditor.init(pane);
+}
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) return resolve();
+    const script = document.createElement('script');
+    script.src = src;
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
 }
 
 init();

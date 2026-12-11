@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17221d">
+<title>Theme Preview — Astro Vetro</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/assets/app.css">
+<style>
+  /* Preview-specific styles */
+  body { margin: 0; background: var(--ritual-gradient); }
+  .preview-toolbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 24px;
+    background: rgba(16, 38, 31, 0.95);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .preview-toolbar h2 {
+    margin: 0;
+    font: 400 20px/1 'Cormorant Garamond';
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--white);
+  }
+  .preview-device-selector {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .preview-device-btn {
+    appearance: none;
+    border: 1px solid var(--line);
+    background: rgba(16, 38, 31, 0.5);
+    color: var(--sage);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font: 400 11px/1 var(--font-body);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  .preview-device-btn:hover { color: var(--white); border-color: var(--sage); }
+  .preview-device-btn.active {
+    color: var(--ink);
+    background: var(--sand);
+    border-color: var(--sand);
+  }
+  .preview-status {
+    font-size: 11px;
+    color: var(--sage);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  .preview-status.connected { color: #9ec49a; }
+  .preview-iframe {
+    position: fixed;
+    top: 56px;
+    left: 0; right: 0; bottom: 0;
+    width: 100%;
+    height: calc(100vh - 56px);
+    border: none;
+    background: transparent;
+  }
+  .preview-device-desktop .preview-iframe { width: 100%; max-width: none; }
+  .preview-device-tablet .preview-iframe { width: 768px; max-width: 100%; margin: 0 auto; }
+  .preview-device-mobile .preview-iframe { width: 375px; max-width: 100%; margin: 0 auto; }
+  @media (max-width: 768px) {
+    .preview-toolbar { padding: 8px 16px; gap: 12px; }
+    .preview-toolbar h2 { font-size: 16px; }
+    .preview-device-btn { padding: 4px 8px; font-size: 10px; }
+  }
+</style>
+</head>
+<body>
+<div class="preview-toolbar" role="toolbar" aria-label="Preview controls">
+  <h2>Theme Preview</h2>
+  <div class="preview-device-selector" role="group" aria-label="Device size">
+    <button class="preview-device-btn active" data-device="desktop" aria-label="Desktop view">Desktop</button>
+    <button class="preview-device-btn" data-device="tablet" aria-label="Tablet view">Tablet</button>
+    <button class="preview-device-btn" data-device="mobile" aria-label="Mobile view">Mobile</button>
+  </div>
+  <span class="preview-status" id="previewStatus" aria-live="polite">Connecting…</span>
+</div>
+<iframe class="preview-iframe" id="previewFrame" src="/home.html" title="Storefront Preview" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"></iframe>
+
+<script>
+// Theme Preview Page Logic
+(function() {
+  const frame = document.getElementById('previewFrame');
+  const statusEl = document.getElementById('previewStatus');
+  const deviceBtns = document.querySelectorAll('[data-device]');
+  let currentDevice = 'desktop';
+
+  // Device selector
+  deviceBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      currentDevice = btn.dataset.device;
+      deviceBtns.forEach(b => b.classList.toggle('active', b === btn));
+      document.body.className = `preview-device-${currentDevice}`;
+    });
+  });
+
+  // Listen for theme updates from parent (editor)
+  window.addEventListener('message', (event) => {
+    if (event.data?.type === 'theme-update') {
+      applyThemeToFrame(event.data.css);
+    }
+  });
+
+  // Apply theme CSS to iframe
+  function applyThemeToFrame(css) {
+    try {
+      const doc = frame.contentDocument || frame.contentWindow.document;
+      let style = doc.getElementById('theme-preview-styles');
+      if (!style) {
+        style = doc.createElement('style');
+        style.id = 'theme-preview-styles';
+        doc.head.appendChild(style);
+      }
+      style.textContent = css;
+      statusEl.textContent = 'Theme applied';
+      statusEl.classList.add('connected');
+      statusEl.classList.remove('disconnected');
+    } catch (err) {
+      console.warn('[Preview] Could not apply theme:', err);
+      statusEl.textContent = 'Preview error';
+      statusEl.classList.add('disconnected');
+      statusEl.classList.remove('connected');
+    }
+  }
+
+  // Frame load handler
+  frame.addEventListener('load', () => {
+    statusEl.textContent = 'Loaded';
+    statusEl.classList.add('connected');
+    statusEl.classList.remove('disconnected');
+    
+    // Notify parent that preview is ready
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'preview-ready' }, '*');
+    }
+  });
+
+  // Initial status
+  statusEl.textContent = 'Loading storefront…';
+})();
+</script>
+</body>
+</html>

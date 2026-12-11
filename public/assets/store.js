@@ -919,6 +919,11 @@ window.AV = window.AV || {};
   AV.boot = (opts = {}) => {
     mount(opts.chrome);
     revealAll();
+    /* Load theme immediately (before hydrate) so CSS variables are ready
+       before any content renders. This prevents flash of incorrect theme. */
+    if (typeof AV.theme !== 'undefined') {
+      AV.theme.init();
+    }
     /* One pair of requests per page load, shared by every consumer via the
        caches: the header badges, the product-card "in bag" and "saved" states,
        and any customer page that opens on this document. Deliberately not
