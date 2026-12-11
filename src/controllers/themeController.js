@@ -145,7 +145,8 @@ function generateThemeCSS(theme) {
       medium: '0 10px 30px rgba(0,0,0,0.12)',
       strong: '0 20px 40px rgba(0,0,0,0.16)'
     };
-    css += `  --shadow-card: ${shadows[styling.shadowIntensity] || "0 10px 30px rgba(0,0,0,0.12)"};\n`;
+    const defaultShadow = "0 10px 30px rgba(0,0,0,0.12)";
+    css += `  --shadow-card: ${shadows[styling.shadowIntensity] || defaultShadow};\n`;
   }
   if (styling.containerWidth) css += `  --container-max-width: ${styling.containerWidth};\n`;
 
@@ -473,7 +474,8 @@ function generateThemeCSS(theme) {
       medium: '0 10px 30px rgba(0,0,0,0.12)',
       strong: '0 20px 40px rgba(0,0,0,0.16)'
     };
-    css += `  --shadow-card: ${shadows[styling.shadowIntensity] || "0 10px 30px rgba(0,0,0,0.12)"};\n`;
+    const defaultShadow = "0 10px 30px rgba(0,0,0,0.12)";
+    css += `  --shadow-card: ${shadows[styling.shadowIntensity] || defaultShadow};\n`;
   }
   if (styling.containerWidth) css += `  --container-max-width: ${styling.containerWidth};\n`;
 
