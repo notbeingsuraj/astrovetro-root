@@ -254,14 +254,49 @@ function onSubmit(form, fn) {
 }
 
 async function init() {
-  const user = await AV.me();
-  if (!user || user.role !== 'admin') {
-    AV.seo({ title: 'Restricted', description: 'Internal dashboard.', noindex: true });
-    root.innerHTML = `<div class="gate">
-      <div class="eyebrow">Restricted</div>
-      <h2>This desk is<br>for staff only.</h2>
-      <p class="lead" style="margin:16px auto 30px">You need an administrator account to open the admin desk.</p>
-      <a class="btn btn-light" href="/account.html">Back to account</a>
+  /* Show loading state immediately so the user knows something is happening */
+  root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+    <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Loading</div>
+    <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Loading admin desk…</h2>
+    <div class="skeleton" style="width:60px;height:4px;margin:0 auto;background:linear-gradient(90deg,transparent,rgba(241,234,220,.09),transparent);animation:skel 1.35s ease-in-out infinite;"></div>
+    <style>@keyframes skel{from{transform:translateX(-100%)}to{transform:translateX(100%)}}</style>
+  </div>`;
+
+  try {
+    const user = await AV.me();
+    if (!user || user.role !== 'admin') {
+      AV.seo({ title: 'Restricted', description: 'Internal dashboard.', noindex: true });
+      root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+        <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Restricted</div>
+        <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">This desk is<br>for staff only.</h2>
+        <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">You need an administrator account to open the admin desk.</p>
+        <a class="btn btn-light" href="/account.html" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Back to account</a>
+        <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid var(--line);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--white);background:transparent;">Home</a></div>
+      </div>`;
+      return;
+    }
+  } catch (err) {
+    console.error('[admin] init failed:', err);
+    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Error</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Failed to load admin desk</h2>
+      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${err.message || 'Unknown error'}</p>
+      <button class="btn btn-light" onclick="location.reload()" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
+      <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
+    </div>`;
+    return;
+  }
+
+  /* Check if database is connected; if not, show helpful message */
+  const dbConnected = await checkDatabaseConnectivity();
+  if (!dbConnected) {
+    AV.seo({ title: 'Database not configured', description: 'Admin desk requires database connection.', noindex: true });
+    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Database not configured</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Admin desk unavailable</h2>
+      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.</p>
+      <div style="font-size:12px;color:var(--sage);margin-top:24px;font-family:monospace;background:rgba(16,38,31,0.3);padding:16px;border-radius:8px;text-align:left;">Check Vercel environment variables:<br>• DATABASE_URL / MONGODB_URI<br>• JWT_SECRET (32+ chars)<br>• FRONTEND_URL</div>
+      <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
       <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
     </div>`;
     return;
@@ -327,6 +362,16 @@ async function route(pane) {
     await VIEWS[view](pane);
   } catch (e) {
     fail(pane, e);
+  }
+}
+
+/* Check database connectivity and show helpful message if not configured */
+async function checkDatabaseConnectivity() {
+  try {
+    const caps = await AV.capabilities();
+    return caps && caps.database === true;
+  } catch {
+    return false;
   }
 }
 
