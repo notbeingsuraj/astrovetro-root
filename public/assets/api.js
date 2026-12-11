@@ -7,15 +7,15 @@
    This module is the only file allowed to call `fetch`. Customer pages go
    through AV.cart / AV.wishlist / AV.orders / etc., which means:
 
-     - one definition of what an error looks like;
-     - one place that knows a 401 means "signed out", so no page has to invent
-       its own reaction;
-     - one subscriber list, so the header cart badge can react to a cart change
-       on any page instead of every component polling for it.
+      - one definition of what an error looks like;
+      - one place that knows a 401 means "signed out", so no page has to invent
+        its own reaction;
+      - one subscriber list, so the header cart badge can react to a cart change
+        on any page instead of every component polling for it.
 
-   Nothing here computes money. Totals, stock and payment state are whatever the
-   server returned; the client only renders them.
-*/
+    Nothing here computes money. Totals, stock and payment state are whatever the
+    server returned; the client only renders them.
+    ------------------------------------------------------------------------- */
 
 window.AV = window.AV || {};
 
@@ -66,6 +66,7 @@ window.AV = window.AV || {};
     init.signal = controller.signal;
 
     let res;
+    let data = null;
     try {
       res = await fetch(path, init);
       /* Timeout must also cover response body consumption.
@@ -79,7 +80,7 @@ window.AV = window.AV || {};
             reject(new Error('Request aborted'));
           });
         });
-        await Promise.race([jsonPromise, timeoutPromise]);
+        data = await Promise.race([jsonPromise, timeoutPromise]);
       }
     } catch (e) {
       if (e.name === 'AbortError') {
@@ -90,13 +91,8 @@ window.AV = window.AV || {};
       const err = new Error('Could not reach the server. Is it running?');
       err.code = 'NETWORK';
       throw err;
-    }
-
-    let data = null;
-    try {
-      data = await res.json();
-    } catch (_e) {
-      /* non-JSON response */
+    } finally {
+      clearTimeout(timeoutId);
     }
 
     if (!res.ok || !data || data.success === false) {
@@ -370,7 +366,7 @@ window.AV = window.AV || {};
   AV.orders = {
     /* GET /api/orders — the signed-in customer's history. The server scopes this
        to the session; there is no user id to pass and none is accepted.
-
+       
        `meta` is carried alongside `orders` rather than dropped, because paging a
        list needs `hasMore`: without it a page that happens to hold exactly the
        page size is indistinguishable from the last one. */
@@ -437,11 +433,7 @@ window.AV = window.AV || {};
       const env = await request('POST', '/api/checkout/cod', payload, {
         idempotencyKey: idempotencyKey || AV.newIdempotencyKey(),
       });
-      const data = unwrap(env);
-      /* The server empties the bag on success. Broadcasting keeps the header
-         badge honest on the confirmation page it is about to navigate to. */
-      if (data?.order) AV.emit('cart', { itemCount: 0, lines: [] });
-      return data?.order ?? null;
+      return env?.order ?? null;
     },
 
     /* POST /api/checkout/session — creates the provider order and returns only
@@ -468,17 +460,6 @@ window.AV = window.AV || {};
     },
   };
 
-  /* One key per checkout attempt, reused across the retries of that attempt.
-     crypto.randomUUID is available in every browser that supports the rest of
-     this site; the fallback is for the rare case it is not. */
-  AV.newIdempotencyKey = () =>
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-
-  /* Whether this deployment can take a payment at all, from /api/status.
-     Checked so checkout can offer cash on delivery and explain why card is
-     absent, rather than rendering a payment step that cannot complete. */
   AV.paymentsAvailable = async () => {
     const caps = await AV.capabilities().catch(() => null);
     return Boolean(caps && caps.paymentsLive);

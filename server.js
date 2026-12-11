@@ -214,25 +214,6 @@ app.use('/api', cors({
 }));
 console.log(`[cors] enabled for ${corsOrigins.join(', ')}`);
 
-/* Database connection readiness middleware.
-   Runs before any database-backed routes to ensure the connection is ready.
-   In serverless environments, this handles cold starts gracefully. */
-if (apiPlan.kind === 'database') {
-  app.use('/api', async (req, res, next) => {
-    try {
-      await ensureConnected();
-      next();
-    } catch (err) {
-      console.error('[db] connection not ready:', err.message);
-      return res.status(503).json({
-        success: false,
-        message: 'Database temporarily unavailable',
-        error: { code: 'DATABASE_UNAVAILABLE', message: 'Database connection not ready' },
-      });
-    }
-  });
-}
-
 /* ── /api/status — independent of database readiness ──────────────────────
    Registered FIRST so it never waits for database connection. Returns the
    actual current Mongoose readyState and configured/writable flags. */
@@ -260,7 +241,8 @@ statusRouter.get('/', async (_req, res) => {
     success: true,
     data: {
       provider: providerName,
-      database: dbStatus,
+      database: dbConnected,
+      databaseState: dbStatus,
       configured: dbConfigured,
       connected: dbConnected,
       writable: dbConnected,
@@ -289,6 +271,27 @@ statusRouter.get('/', async (_req, res) => {
 });
 
 app.use('/api/status', statusRouter);
+
+/* Database connection readiness middleware.
+   Runs before any database-backed routes to ensure the connection is ready.
+   In serverless environments, this handles cold starts gracefully. */
+if (apiPlan.kind === 'database') {
+  app.use('/api', async (req, res, next) => {
+    // Skip /api/status - it's already registered above and must not wait for DB
+    if (req.path === '/status') return next();
+    try {
+      await ensureConnected();
+      next();
+    } catch (err) {
+      console.error('[db] connection not ready:', err.message);
+      return res.status(503).json({
+        success: false,
+        message: 'Database temporarily unavailable',
+        error: { code: 'DATABASE_UNAVAILABLE', message: 'Database connection not ready' },
+      });
+    }
+  });
+}
 /* ──────────────────────────────────────────────────────────────────────── */
 
 if (apiDisabled) {

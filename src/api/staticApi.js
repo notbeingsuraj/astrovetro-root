@@ -71,8 +71,11 @@ router.get('/status', async (_req, res) => {
     success: true,
     data: {
       provider: provider.name,
-      database: isDbConnected(),
-      writable: isDbConnected(),
+      database: db,
+      databaseState: db ? 'connected' : 'disconnected',
+      configured: false,
+      connected: db,
+      writable: db,
       note: db
         ? 'Commerce is live: accounts, saved addresses, cart, wishlist, orders and tracking are all persistent.'
         : 'Catalogue browsing only. Orders, bookings, accounts, contact and newsletter are unavailable until a database is configured.',
@@ -82,7 +85,7 @@ router.get('/status', async (_req, res) => {
         available: storageHealth.available,
       },
     },
-    meta: { ...mode, database: isDbConnected(), storage: storageHealth.provider },
+    meta: { ...mode, database: db, storage: storageHealth.provider },
   });
 });
 
