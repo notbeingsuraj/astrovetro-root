@@ -57,13 +57,28 @@ window.AV = window.AV || {};
     /* Prevent caching of capability probe responses */
     if (path === '/api/status') init.cache = 'no-cache';
 
+    /* Timeout for requests - prevents hanging on slow/unresponsive backend.
+       Default 10s; can be overridden via opts.timeout. */
+    const timeoutMs = opts.timeout ?? 10000;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    init.signal = controller.signal;
+
     let res;
     try {
       res = await fetch(path, init);
-    } catch (_e) {
-      const e = new Error('Could not reach the server. Is it running?');
-      e.code = 'NETWORK';
-      throw e;
+    } catch (e) {
+      clearTimeout(timeoutId);
+      if (e.name === 'AbortError') {
+        const err = new Error(`Request timed out after ${timeoutMs}ms`);
+        err.code = 'TIMEOUT';
+        throw err;
+      }
+      const err = new Error('Could not reach the server. Is it running?');
+      err.code = 'NETWORK';
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
     }
 
     let data = null;

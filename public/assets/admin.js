@@ -263,7 +263,10 @@ async function init() {
   </div>`;
 
   try {
-    const user = await AV.me();
+    const user = await Promise.race([
+      AV.me(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Authentication check timed out')), 8000))
+    ]);
     if (!user || user.role !== 'admin') {
       AV.seo({ title: 'Restricted', description: 'Internal dashboard.', noindex: true });
       root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
@@ -288,7 +291,10 @@ async function init() {
   }
 
   /* Check if database is connected; if not, show helpful message */
-  const dbConnected = await checkDatabaseConnectivity();
+  const dbConnected = await Promise.race([
+    checkDatabaseConnectivity(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Database connectivity check timed out')), 8000))
+  ]);
   if (!dbConnected) {
     AV.seo({ title: 'Database not configured', description: 'Admin desk requires database connection.', noindex: true });
     root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
@@ -368,7 +374,10 @@ async function route(pane) {
 /* Check database connectivity and show helpful message if not configured */
 async function checkDatabaseConnectivity() {
   try {
-    const caps = await AV.capabilities();
+    const caps = await Promise.race([
+      AV.capabilities(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Database connectivity check timed out')), 8000))
+    ]);
     return caps && caps.database === true;
   } catch {
     return false;
