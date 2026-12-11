@@ -10,6 +10,9 @@ import { z } from 'zod';
 
 const router = Router();
 
+/* Public theme endpoint (no auth required) */
+router.get('/public', ctrl.getPublicTheme);
+
 /* Admin theme endpoints - all require admin auth */
 router.use(requireAdmin);
 
@@ -20,8 +23,5 @@ router.post('/publish', ctrl.publishTheme);
 router.post('/preview', ctrl.previewTheme);
 router.post('/reset', ctrl.resetTheme);
 router.get('/history', ctrl.getThemeHistory);
-
-/* Public theme endpoint (no auth required) */
-router.get('/public', ctrl.getPublicTheme);
 
 export default router;
