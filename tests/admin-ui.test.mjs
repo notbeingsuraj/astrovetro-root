@@ -17,14 +17,14 @@ const routesJs = fs.readFileSync(path.join(ROOT, 'src/routes/admin.js'), 'utf8')
 test('admin.html is a shell that loads the shared libraries and admin.js', () => {
   /* Only the script tags count — a comment mentioning a file is not a load. */
   const loaded = [...adminHtml.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  const order = ['/assets/api.js', '/assets/store.js', '/assets/customer.js', '/assets/admin.js'];
+  const order = ['/assets/api.js', '/assets/store.js', '/assets/customer.js', '/assets/theme.js', '/assets/theme-editor.js', '/assets/admin.js'];
   const positions = order.map((lib) => loaded.indexOf(lib));
   positions.forEach((at, i) => assert.ok(at > -1, `${order[i]} is not loaded by admin.html`));
   assert.ok(
     positions.every((at, i) => i === 0 || at > positions[i - 1]),
     `scripts load out of order: ${loaded.join(', ')}`
   );
-  assert.ok(adminHtml.includes('<style>'), 'admin-scoped styles are missing');
+  assert.ok(adminHtml.includes('/assets/admin.css'), 'admin-scoped stylesheet is missing');
   assert.ok(!/AV\.api\./.test(adminHtml), 'admin.html must not carry view logic inline');
 });
 

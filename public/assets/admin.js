@@ -270,6 +270,9 @@ async function init() {
   root.innerHTML = `<div class="adm-shell">
     <aside class="adm-side">
       <div class="adm-brand"><a href="/home.html" aria-label="Astro Vetro — Home">${AV.brand.logo('wordmark', 'desktop')}</a><span>Studio</span></div>
+      <button class="adm-sidebar-toggle" id="admSidebarToggle" aria-label="Toggle sidebar" aria-expanded="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
       <nav id="admTabs" aria-label="Studio sections">${TABS.map(
         ([k, l]) => `<button class="adm-tab${k === view ? ' active' : ''}" data-view="${k}">${l}</button>`
       ).join('')}</nav>
@@ -277,6 +280,14 @@ async function init() {
     <div class="adm-main" id="admPane"></div>
   </div>`;
   const pane = AV.qs('#admPane');
+  const shell = AV.qs('.adm-shell');
+  const sidebarToggle = AV.qs('#admSidebarToggle');
+  if (sidebarToggle) {
+    sidebarToggle.addEventListener('click', () => {
+      const isCollapsed = shell.classList.toggle('collapsed');
+      sidebarToggle.setAttribute('aria-expanded', String(!isCollapsed));
+    });
+  }
   AV.qs('#admTabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-view]');
     if (!b) return;
@@ -351,6 +362,15 @@ async function dashboard(pane) {
     const recentAudit = (audit.data.items || []).slice(0, 6);
 
     pane.innerHTML = `
+      <header class="adm-page-header">
+        <div class="adm-page-header-content">
+          <span class="adm-eyebrow">Overview</span>
+          <h1 class="adm-page-title">Dashboard</h1>
+          <p class="adm-page-sub">Orders, inventory, and activity at a glance.</p>
+        </div>
+        <div class="adm-page-actions"></div>
+      </header>
+
       <div class="stat-grid">
         <div class="stat-card"><div class="n">${s.total}</div><div class="l">Orders</div></div>
         <div class="stat-card"><div class="n">${s.unpaid}</div><div class="l">Awaiting payment</div></div>
@@ -400,7 +420,7 @@ async function dashboard(pane) {
         </section>
       </div>
 
-      <div class="notice" style="margin-top:26px">Work through the tabs: fulfil orders on <b>Orders</b>, adjust counts on <b>Inventory</b>, receive supplier deliveries on <b>Purchase Orders</b>. Every stock change lands in the ledger on <b>Stock Movements</b>.</div>`;
+      <div class="notice">Work through the tabs: fulfil orders on <b>Orders</b>, adjust counts on <b>Inventory</b>, receive supplier deliveries on <b>Purchase Orders</b>. Every stock change lands in the ledger on <b>Stock Movements</b>.</div>`;
   } catch (e) {
     fail(pane, e);
   }
@@ -430,11 +450,21 @@ async function orders(pane) {
     /* GET /orders is the one endpoint that keeps its pagination envelope at the
        top level rather than inside data — accept either shape. */
     const meta = env.meta || env.data?.meta;
-    pane.innerHTML = list.length
-      ? `${`<div class="table-wrap"><table>
-        <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th><th>Payment</th><th></th></tr></thead>
-        <tbody>${list.map(orderRow).join('')}</tbody></table></div>`}${pager(meta, 'orders', () => orders(pane))}`
-      : '<div class="empty">No orders yet.</div>';
+    pane.innerHTML = `
+      <header class="adm-page-header">
+        <div class="adm-page-header-content">
+          <span class="adm-eyebrow">Orders</span>
+          <h1 class="adm-page-title">Orders</h1>
+          <p class="adm-page-sub">Manage customer orders, statuses, and fulfilment.</p>
+        </div>
+        <div class="adm-page-actions"></div>
+      </header>
+
+      ${list.length
+        ? `<div class="table-wrap"><table>
+          <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th><th>Payment</th><th></th></tr></thead>
+          <tbody>${list.map(orderRow).join('')}</tbody></table></div>${pager(meta, 'orders', () => orders(pane))}`
+        : '<div class="empty">No orders yet.</div>`;
 
     pane.querySelector('tbody')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-manage]');
@@ -991,7 +1021,17 @@ async function inventory(pane) {
     const meta = env.data.meta;
 
     pane.innerHTML = `
-      <p class="note" style="margin-bottom:14px">Every change here is a ledger entry with a reason — see <a href="/admin.html?view=movements">Stock Movements</a>. The low-stock threshold defaults to 3 when a product has none. Reserved quantities are not part of this system: stock decrements at payment, so on hand equals available.</p>
+      <header class="adm-page-header">
+        <div class="adm-page-header-content">
+          <span class="adm-eyebrow">Inventory</span>
+          <h1 class="adm-page-title">Inventory</h1>
+          <p class="adm-page-sub">Track stock levels, adjust counts, and manage ledger entries.</p>
+        </div>
+        <div class="adm-page-actions"></div>
+      </header>
+
+      <p class="note">Every change here is a ledger entry with a reason — see <a href="/admin.html?view=movements">Stock Movements</a>. The low-stock threshold defaults to 3 when a product has none. Reserved quantities are not part of this system: stock decrements at payment, so on hand equals available.</p>
+
       <form class="adm-toolbar" data-toolbar>
         <input type="search" name="search" placeholder="Search name, SKU or slug" value="${AV.esc(s.search)}" aria-label="Search inventory">
         <select name="stockState" aria-label="Stock state">
@@ -1208,11 +1248,21 @@ async function categoriesView(pane) {
   try {
     const items = (await AV.api.get('/api/admin/categories')).data.items || [];
     pane.innerHTML = `
+      <header class="adm-page-header">
+        <div class="adm-page-header-content">
+          <span class="adm-eyebrow">Categories</span>
+          <h1 class="adm-page-title">Categories</h1>
+          <p class="adm-page-sub">Organise your catalogue: categories drive navigation and product filtering.</p>
+        </div>
+        <div class="adm-page-actions"></div>
+      </header>
+
       <form class="adm-toolbar" data-toolbar>
         <span class="muted">Categories drive the shop navigation and the product filter.</span>
         <span class="spacer"></span>
         <button class="btn btn-light btn-sm" type="button" data-new>+ New category</button>
       </form>
+
       ${items.length
         ? `<div class="table-wrap"><table>
           <thead><tr><th>Category</th><th>Slug</th><th>Products</th><th>Sort</th><th>State</th><th></th></tr></thead>

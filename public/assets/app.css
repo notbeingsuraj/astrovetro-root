@@ -97,6 +97,20 @@
   --header-h:78px;
   --control-h:48px;      /* every input, select and button shares this */
   --touch-target:44px;   /* minimum touch target per WCAG */
+
+  /* ── Admin extensions ──────────────────────────────────────────────────
+     Admin panel uses the same tokens but adds a few layout-specific values.
+     These do not affect the storefront. */
+  --admin-sidebar-w: 280px;
+  --admin-sidebar-collapsed-w: 72px;
+  --admin-header-h: 64px;
+  --admin-content-pad: var(--space-xl);
+  --admin-card-pad: var(--space-lg);
+  --admin-table-cell-pad: var(--space-md) var(--space-lg);
+  --admin-toolbar-gap: var(--space-md);
+  --admin-form-gap: var(--space-md);
+  --admin-dialog-max-w: 640px;
+  --admin-transition: var(--transition-normal);
 }
 
 /* Astro Vetro — shared page styles (dark gradient identity preserved) */
