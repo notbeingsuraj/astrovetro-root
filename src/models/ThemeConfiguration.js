@@ -18,8 +18,8 @@ const themeColorsSchema = new mongoose.Schema({
   border: { type: String, required: true, match: /^#[0-9A-Fa-f]{6}$|^rgba?\(/ },
   button: { type: String, required: true, match: /^#[0-9A-Fa-f]{6}$/ },
   buttonText: { type: String, required: true, match: /^#[0-9A-Fa-f]{6}$/ },
-  header: { type: String, required: true },
-  footer: { type: String, required: true },
+  header: { type: String, required: true, validate: { validator: v => /^#[0-9A-Fa-f]{6}$/.test(v) || /^(linear|radial|conic|repeating-linear|repeating-radial|repeating-conic)-gradient\(.+\)$/i.test(v.trim()) } },
+  footer: { type: String, required: true, validate: { validator: v => /^#[0-9A-Fa-f]{6}$/.test(v) || /^(linear|radial|conic|repeating-linear|repeating-radial|repeating-conic)-gradient\(.+\)$/i.test(v.trim()) } },
   gradientStops: {
     stop1: { type: String, match: /^#[0-9A-Fa-f]{6}$/ },
     stop2: { type: String, match: /^#[0-9A-Fa-f]{6}$/ },

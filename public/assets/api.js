@@ -58,7 +58,8 @@ window.AV = window.AV || {};
     if (path === '/api/status') init.cache = 'no-cache';
 
     /* Timeout for requests - prevents hanging on slow/unresponsive backend.
-       Default 10s; can be overridden via opts.timeout. */
+       Default 10s; can be overridden via opts.timeout.
+       Timeout covers the entire request including response body consumption. */
     const timeoutMs = opts.timeout ?? 10000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -67,8 +68,20 @@ window.AV = window.AV || {};
     let res;
     try {
       res = await fetch(path, init);
+      /* Timeout must also cover response body consumption.
+         Wrap json() with the same abort signal. */
+      if (res.ok) {
+        const jsonPromise = res.json();
+        const timeoutPromise = new Promise((_, reject) => {
+          const id = setTimeout(() => reject(new Error('Response body timeout')), timeoutMs);
+          controller.signal.addEventListener('abort', () => {
+            clearTimeout(id);
+            reject(new Error('Request aborted'));
+          });
+        });
+        await Promise.race([jsonPromise, timeoutPromise]);
+      }
     } catch (e) {
-      clearTimeout(timeoutId);
       if (e.name === 'AbortError') {
         const err = new Error(`Request timed out after ${timeoutMs}ms`);
         err.code = 'TIMEOUT';
@@ -77,8 +90,6 @@ window.AV = window.AV || {};
       const err = new Error('Could not reach the server. Is it running?');
       err.code = 'NETWORK';
       throw err;
-    } finally {
-      clearTimeout(timeoutId);
     }
 
     let data = null;

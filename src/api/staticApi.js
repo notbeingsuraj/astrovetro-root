@@ -60,7 +60,9 @@ function notConfigured(res, req) {
 
 /* ── Deployment status ───────────────────────────────────────────────────
    Not part of the storefront. Lets a deploy be checked without a browser:
-   GET /api/status -> 200 { provider, database: false, writable: false } */
+   GET /api/status -> 200 { provider, database: false, writable: false }
+   NOTE: In production, /api/status is handled by server.js BEFORE this router
+   is mounted, so this route will only be reached in static/proxy modes. */
 router.get('/status', async (_req, res) => {
   const db = isDbConnected();
   const status = getDbStatus();

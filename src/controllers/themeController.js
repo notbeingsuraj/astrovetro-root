@@ -21,6 +21,16 @@ const VALID_PRESETS = ['original', 'minimal', 'warm-earth', 'botanical', 'midnig
 const VALID_MODES = ['light', 'dark', 'custom'];
 const VALID_SHADOW_INTENSITIES = ['none', 'subtle', 'medium', 'strong'];
 
+/* Validate hex color (#RRGGBB) or CSS gradient (linear-gradient, radial-gradient, etc.) */
+function isValidColorOrGradient(value) {
+  if (!value || typeof value !== 'string') return false;
+  // Hex color: #RRGGBB
+  if (/^#[0-9A-Fa-f]{6}$/.test(value)) return true;
+  // CSS gradient functions
+  if (/^(linear|radial|conic|repeating-linear|repeating-radial|repeating-conic)-gradient\(.+\)$/i.test(value.trim())) return true;
+  return false;
+}
+
 function validateThemeData(theme) {
   if (!theme) return { valid: false, message: 'Theme data is required' };
 
@@ -47,7 +57,12 @@ function validateThemeData(theme) {
     if (!theme.colors[field]) {
       return { valid: false, message: `Missing required color: ${field}` };
     }
-    if (field !== 'border' && !/^#[0-9A-Fa-f]{6}$/.test(theme.colors[field])) {
+    // header and footer can be CSS gradients or hex colors
+    if (field === 'header' || field === 'footer') {
+      if (!isValidColorOrGradient(theme.colors[field])) {
+        return { valid: false, message: `Invalid color format for ${field}: must be #RRGGBB or CSS gradient` };
+      }
+    } else if (field !== 'border' && !/^#[0-9A-Fa-f]{6}$/.test(theme.colors[field])) {
       return { valid: false, message: `Invalid color format for ${field}: must be #RRGGBB` };
     }
   }

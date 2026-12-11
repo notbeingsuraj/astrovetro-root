@@ -233,6 +233,64 @@ if (apiPlan.kind === 'database') {
   });
 }
 
+/* ── /api/status — independent of database readiness ──────────────────────
+   Registered FIRST so it never waits for database connection. Returns the
+   actual current Mongoose readyState and configured/writable flags. */
+const statusRouter = express.Router();
+statusRouter.get('/', async (_req, res) => {
+  const readyState = mongoose.connection.readyState;
+  let dbStatus;
+  switch (readyState) {
+    case 0: dbStatus = 'disconnected'; break;
+    case 1: dbStatus = 'connected'; break;
+    case 2: dbStatus = 'connecting'; break;
+    case 3: dbStatus = 'disconnecting'; break;
+    default: dbStatus = 'unknown';
+  }
+
+  const dbConfigured = env.databaseConfigured;
+  const dbConnected = mongoose.connection.readyState === 1;
+  const storageHealth = await checkStorageHealth();
+
+  const providerName = apiPlan.kind === 'proxy' ? 'proxy'
+    : apiPlan.kind === 'static' ? 'static'
+    : dbConnected ? 'database' : 'unavailable';
+
+  res.json({
+    success: true,
+    data: {
+      provider: providerName,
+      database: dbStatus,
+      configured: dbConfigured,
+      connected: dbConnected,
+      writable: dbConnected,
+      paymentsLive: env.paymentLive,
+      note: dbConnected
+        ? 'Commerce is live: accounts, saved addresses, cart, wishlist, orders and tracking are all persistent.'
+        : dbConfigured
+          ? 'Database connecting... Orders, bookings, accounts, contact and newsletter will be available once connected.'
+          : 'Catalogue browsing only. Orders, bookings, accounts, contact and newsletter are unavailable until a database is configured.',
+      storage: {
+        provider: storageHealth.provider,
+        configured: storageHealth.configured,
+        available: storageHealth.available,
+      },
+    },
+    meta: {
+      provider: providerName,
+      database: dbStatus,
+      configured: dbConfigured,
+      connected: dbConnected,
+      writable: dbConnected,
+      paymentsLive: env.paymentLive,
+      storage: storageHealth.provider,
+    },
+  });
+});
+
+app.use('/api/status', statusRouter);
+/* ──────────────────────────────────────────────────────────────────────── */
+
 if (apiDisabled) {
   app.use('/api', (_req, res) => {
     res.status(503).json({
@@ -266,12 +324,12 @@ if (apiDisabled) {
   app.use('/api', staticApi);
   apiPlan.log();
 } else {
-  /* The one branch that cannot be wired synchronously. The first request waits
-     for the connection; everything after it is a direct pass-through, because
-     the promise is already resolved and awaiting a settled promise is a
-     microtask, not a round trip. */
+  /* Database mode: wait for connection before serving other /api routes.
+     /api/status is already registered above and will NOT wait. */
   let resolved = null;
   app.use('/api', async (req, res, next) => {
+    // Skip waiting for /api/status since it's handled above
+    if (req.path === '/status') return next();
     if (!resolved) resolved = await apiPlan.ready;
     return resolved(req, res, next);
   });

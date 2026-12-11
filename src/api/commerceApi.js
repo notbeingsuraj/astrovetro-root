@@ -58,33 +58,8 @@ const ok = (res, data, meta = {}) => res.json({ success: true, data, meta });
    The same routes and the same envelope as staticApi.js, answered from the
    database. Nothing in the storefront branches on which one is live.
    ------------------------------------------------------------------------ */
-router.get('/status', async (_req, res) => {
-  const db = isDbConnected();
-  const status = getDbStatus();
-  const storageHealth = await checkStorageHealth();
-  res.json({
-    success: true,
-    data: {
-      provider: dbProvider.name,
-      database: isDbConnected(),
-      writable: isDbConnected(),
-      /* Card/UPI availability, reported rather than discovered by opening a
-         payment dialog that cannot complete. Derived from whether Razorpay
-         credentials are present, which is the same condition
-         razorpay.isPaymentConfigured() enforces. */
-      paymentsLive: env.paymentLive,
-      note: db
-        ? 'Commerce is live: accounts, saved addresses, cart, wishlist, orders and tracking are all persistent.'
-        : 'Catalogue browsing only. Orders, bookings, accounts, contact and newsletter are unavailable until a database is configured.',
-      storage: {
-        provider: storageHealth.provider,
-        configured: storageHealth.configured,
-        available: storageHealth.available,
-      },
-    },
-    meta: { provider: dbProvider.name, database: isDbConnected(), paymentsLive: env.paymentLive, storage: storageHealth.provider },
-  });
-});
+/* NOTE: /api/status is handled by server.js statusRouter (registered first)
+   to ensure it never waits for database connection. */
 
 router.get('/products', async (req, res, next) => {
   try {

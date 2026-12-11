@@ -262,11 +262,44 @@ async function init() {
     <style>@keyframes skel{from{transform:translateX(-100%)}to{transform:translateX(100%)}}</style>
   </div>`;
 
+  /* Step 1: Check API availability and capabilities */
+  let caps;
   try {
-    const user = await Promise.race([
-      AV.me(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Authentication check timed out')), 8000))
-    ]);
+    caps = await AV.capabilities();
+  } catch (err) {
+    console.error('[admin] capabilities check failed:', err);
+    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Backend unavailable</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Cannot reach backend</h2>
+      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${err.message || 'Unknown error'}</p>
+      <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
+      <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
+    </div>`;
+    return;
+  }
+
+  /* Step 2: Check database readiness */
+  const dbReady = caps.database === true;
+  if (!dbReady) {
+    const dbConfigured = caps.configured === true;
+    AV.seo({ title: dbConfigured ? 'Database connecting' : 'Database not configured', description: 'Admin desk requires database connection.', noindex: true });
+    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">${dbConfigured ? 'Database connecting…' : 'Database not configured'}</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">${dbConfigured ? 'Connecting to database…' : 'Admin desk unavailable'}</h2>
+      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${dbConfigured
+        ? 'The database is still connecting. The admin desk will be available once the connection is established.'
+        : 'The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.'}</p>
+      ${dbConfigured ? '' : `<div style="font-size:12px;color:var(--sage);margin-top:24px;font-family:monospace;background:rgba(16,38,31,0.3);padding:16px;border-radius:8px;text-align:left;">Check Vercel environment variables:<br>• DATABASE_URL / MONGODB_URI<br>• JWT_SECRET (32+ chars)<br>• FRONTEND_URL</div>`}
+      <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
+      <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
+    </div>`;
+    return;
+  }
+
+  /* Step 3: Verify authenticated user */
+  let user;
+  try {
+    const user = await AV.me();
     if (!user || user.role !== 'admin') {
       AV.seo({ title: 'Restricted', description: 'Internal dashboard.', noindex: true });
       root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
@@ -279,34 +312,18 @@ async function init() {
       return;
     }
   } catch (err) {
-    console.error('[admin] init failed:', err);
+    console.error('[admin] auth check failed:', err);
     root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Error</div>
-      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Failed to load admin desk</h2>
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Authentication error</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Authentication failed</h2>
       <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${err.message || 'Unknown error'}</p>
-      <button class="btn btn-light" onclick="location.reload()" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
-      <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
-    </div>`;
-    return;
-  }
-
-  /* Check if database is connected; if not, show helpful message */
-  const dbConnected = await Promise.race([
-    checkDatabaseConnectivity(),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('Database connectivity check timed out')), 8000))
-  ]);
-  if (!dbConnected) {
-    AV.seo({ title: 'Database not configured', description: 'Admin desk requires database connection.', noindex: true });
-    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Database not configured</div>
-      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Admin desk unavailable</h2>
-      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.</p>
-      <div style="font-size:12px;color:var(--sage);margin-top:24px;font-family:monospace;background:rgba(16,38,31,0.3);padding:16px;border-radius:8px;text-align:left;">Check Vercel environment variables:<br>• DATABASE_URL / MONGODB_URI<br>• JWT_SECRET (32+ chars)<br>• FRONTEND_URL</div>
       <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
       <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
     </div>`;
     return;
   }
+
+  /* Step 4: Render CRM shell */
   view = TABS.some(([k]) => k === view) ? view : 'dashboard';
   root.innerHTML = `<div class="adm-shell">
     <aside class="adm-side">
