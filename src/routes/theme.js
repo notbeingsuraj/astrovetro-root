@@ -11,7 +11,7 @@ import { z } from 'zod';
 const router = Router();
 
 /* Public theme endpoint (no auth required) */
-router.get('/public', ctrl.getPublicTheme);
+router.get('/', ctrl.getPublicTheme);
 
 /* Admin theme endpoints - all require admin auth */
 router.use(requireAdmin);
