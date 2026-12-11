@@ -260,7 +260,8 @@ statusRouter.get('/', async (_req, res) => {
     },
     meta: {
       provider: providerName,
-      database: dbStatus,
+      database: dbConnected,
+      databaseState: dbStatus,
       configured: dbConfigured,
       connected: dbConnected,
       writable: dbConnected,

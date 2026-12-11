@@ -63,6 +63,11 @@ function notConfigured(res, req) {
    GET /api/status -> 200 { provider, database: false, writable: false }
    NOTE: In production, /api/status is handled by server.js BEFORE this router
    is mounted, so this route will only be reached in static/proxy modes. */
+/* ── Deployment status ───────────────────────────────────────────────────
+   Not part of the storefront. Lets a deploy be checked without a browser:
+   GET /api/status -> 200 { provider, database: false, writable: false }
+   NOTE: In production, /api/status is handled by server.js BEFORE this router
+   is mounted, so this route will only be reached in static/proxy modes. */
 router.get('/status', async (_req, res) => {
   const db = isDbConnected();
   const status = getDbStatus();
@@ -71,21 +76,19 @@ router.get('/status', async (_req, res) => {
     success: true,
     data: {
       provider: provider.name,
-      database: db,
-      databaseState: db ? 'connected' : 'disconnected',
+      database: false,
+      databaseState: 'disconnected',
       configured: false,
-      connected: db,
-      writable: db,
-      note: db
-        ? 'Commerce is live: accounts, saved addresses, cart, wishlist, orders and tracking are all persistent.'
-        : 'Catalogue browsing only. Orders, bookings, accounts, contact and newsletter are unavailable until a database is configured.',
+      connected: false,
+      writable: false,
+      note: 'Catalogue browsing only. Orders, bookings, accounts, contact and newsletter are unavailable until a database is configured.',
       storage: {
         provider: storageHealth.provider,
         configured: storageHealth.configured,
         available: storageHealth.available,
       },
     },
-    meta: { ...mode, database: db, storage: storageHealth.provider },
+    meta: { ...mode, database: false, storage: storageHealth.provider },
   });
 });
 

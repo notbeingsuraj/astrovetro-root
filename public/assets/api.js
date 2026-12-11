@@ -83,6 +83,7 @@ window.AV = window.AV || {};
         data = await Promise.race([jsonPromise, timeoutPromise]);
       }
     } catch (e) {
+      clearTimeout(timeoutId);
       if (e.name === 'AbortError') {
         const err = new Error(`Request timed out after ${timeoutMs}ms`);
         err.code = 'TIMEOUT';
