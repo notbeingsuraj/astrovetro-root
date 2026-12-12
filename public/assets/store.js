@@ -730,12 +730,19 @@ window.AV = window.AV || {};
         AV.emit('auth', { user, reason: 'session-resolved' });
         return user;
       })
-      .catch(() => {
-        /* Signed out is the normal answer for most visitors, not an error worth
-           surfacing, so it resolves to null rather than throwing. */
-        AV.setUser(null);
-        AV.emit('auth', { user: null, reason: 'session-resolved' });
-        return null;
+      .catch((err) => {
+        /* Only genuine 401 means signed out — cache the result.
+           All other errors (403, 5xx, timeout, network) are transient —
+           clear mePromise so next AV.me() call retries. */
+        if (err.code === 'UNAUTHORIZED' || err.status === 401) {
+          AV.setUser(null);
+          AV.emit('auth', { user: null, reason: 'unauthorised' });
+          return null; // Cache this failure
+        }
+        /* Transient error — don't cache, allow retry on next call */
+        mePromise = null;
+        AV.emit('auth', { user: AV.user, reason: 'transient-error', error: err.code });
+        throw err; // Re-throw so caller knows it failed
       });
     return mePromise;
   };

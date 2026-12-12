@@ -44,6 +44,7 @@ WS-1: Infrastructure Provisioning (Days 1-3)
 **Total Estimate: ~17 working days (target Dec 11, re-estimate after planning)**
 
 ### Exit Criteria for M2
+
 - [ ] Vercel staging project deployed
 - [ ] MongoDB Atlas M0 standalone connected with IP allowlist
 - [ ] Upstash Redis staging connected
@@ -69,6 +70,7 @@ WS-1: Infrastructure Provisioning (Days 1-3)
 | **WS-4: Verify** | Staging E2E payment flow | WS-3 |
 
 ### Dependencies (ALL must be satisfied)
+
 - [ ] M2 complete (all exit criteria)
 - [ ] Razorpay test account approved
 - [ ] CI/CD operational in staging
@@ -182,6 +184,17 @@ M5: Advanced Commerce (AFTER M3)
 - **Safety gates**: No deploy/migration without explicit approval
 - **December 11 is a target, not a guarantee** — re-estimate after detailed phase planning
 - **Canonical architecture**: Single Vercel deployment (no Render), serverless-first
+
+### Phase 9: Indefinite Loading Elimination + Performance Engineering
+
+**Goal:** [To be planned]
+**Requirements**: TBD
+**Depends on:** Phase 8
+**Plans:** 0 plans
+
+Plans:
+
+- [ ] TBD (run /gsd-plan-phase 9 to break down)
 
 ---
 

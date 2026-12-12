@@ -253,108 +253,202 @@ function onSubmit(form, fn) {
   });
 }
 
+/* Admin init state to prevent duplicate initialization */
+let adminInitInProgress = false;
+
 async function init() {
-  /* Show loading state immediately so the user knows something is happening */
-  root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-    <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Loading</div>
-    <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Loading admin desk…</h2>
-    <div class="skeleton" style="width:60px;height:4px;margin:0 auto;background:linear-gradient(90deg,transparent,rgba(241,234,220,.09),transparent);animation:skel 1.35s ease-in-out infinite;"></div>
-    <style>@keyframes skel{from{transform:translateX(-100%)}to{transform:translateX(100%)}}</style>
-  </div>`;
-
-  /* Step 1: Check API availability and capabilities */
-  let caps;
-  try {
-    caps = await AV.capabilities();
-  } catch (err) {
-    console.error('[admin] capabilities check failed:', err);
-    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Backend unavailable</div>
-      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Cannot reach backend</h2>
-      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${err.message || 'Unknown error'}</p>
-      <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
-      <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
-    </div>`;
+  /* Prevent duplicate init */
+  if (adminInitInProgress) {
+    console.warn('[admin] init already in progress, ignoring duplicate call');
     return;
   }
+  adminInitInProgress = true;
 
-  /* Step 2: Check database readiness */
-  const dbReady = caps.database === true;
-  if (!dbReady) {
-    const dbConfigured = caps.configured === true;
-    AV.seo({ title: dbConfigured ? 'Database connecting' : 'Database not configured', description: 'Admin desk requires database connection.', noindex: true });
+  /* 15s overall deadline for initialization */
+  const controller = new AbortController();
+  const initTimeoutId = setTimeout(() => controller.abort(), 15000);
+
+  /* Helper to show error gate with retry button that re-runs init() */
+  function showErrorGate({ title, message, eyebrow, showEnvHint = false, retryAction = 'init()' }) {
+    clearTimeout(initTimeoutId);
+    adminInitInProgress = false;
+    AV.seo({ title, description: 'Admin desk unavailable.', noindex: true });
     root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">${dbConfigured ? 'Database connecting…' : 'Database not configured'}</div>
-      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">${dbConfigured ? 'Connecting to database…' : 'Admin desk unavailable'}</h2>
-      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${dbConfigured
-        ? 'The database is still connecting. The admin desk will be available once the connection is established.'
-        : 'The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.'}</p>
-      ${dbConfigured ? '' : `<div style="font-size:12px;color:var(--sage);margin-top:24px;font-family:monospace;background:rgba(16,38,31,0.3);padding:16px;border-radius:8px;text-align:left;">Check Vercel environment variables:<br>• DATABASE_URL / MONGODB_URI<br>• JWT_SECRET (32+ chars)<br>• FRONTEND_URL</div>`}
-      <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">${eyebrow}</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">${title}</h2>
+      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${message}</p>
+      ${showEnvHint ? `<div style="font-size:12px;color:var(--sage);margin-top:24px;font-family:monospace;background:rgba(16,38,31,0.3);padding:16px;border-radius:8px;text-align:left;">Check Vercel environment variables:<br>• DATABASE_URL / MONGODB_URI<br>• JWT_SECRET (32+ chars)<br>• FRONTEND_URL</div>` : ''}
+      <button class="btn btn-light" onclick="${retryAction}" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
       <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
     </div>`;
-    return;
   }
 
-  /* Step 3: Verify authenticated user */
-  let user;
   try {
-    const user = await AV.me();
-    if (!user || user.role !== 'admin') {
-      AV.seo({ title: 'Restricted', description: 'Internal dashboard.', noindex: true });
-      root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-        <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Restricted</div>
-        <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">This desk is<br>for staff only.</h2>
-        <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">You need an administrator account to open the admin desk.</p>
-        <a class="btn btn-light" href="/account.html" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Back to account</a>
-        <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html" style="display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid var(--line);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--white);background:transparent;">Home</a></div>
-      </div>`;
+    /* Show loading state */
+    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
+      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Loading</div>
+      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Loading admin desk…</h2>
+      <div class="skeleton" style="width:60px;height:4px;margin:0 auto;background:linear-gradient(90deg,transparent,rgba(241,234,220,.09),transparent);animation:skel 1.35s ease-in-out infinite;"></div>
+      <style>@keyframes skel{from{transform:translateX(-100%)}to{transform:translateX(100%)}}</style>
+    </div>`;
+
+    /* Step 1: Check API availability and capabilities */
+    let caps;
+    try {
+      caps = await Promise.race([
+        AV.capabilities(),
+        new Promise((_, reject) => {
+          controller.signal.addEventListener('abort', () => reject(new Error('Initialization timeout')), { once: true });
+        })
+      ]);
+    } catch (err) {
+      if (err.name === 'AbortError' || err.message === 'Initialization timeout') {
+        showErrorGate({
+          title: 'Initialization timeout',
+          message: 'The admin desk took too long to load. This usually indicates a backend or database issue.',
+          eyebrow: 'Timeout',
+          retryAction: 'init()'
+        });
+      } else {
+        showErrorGate({
+          title: 'Cannot reach backend',
+          message: err.message || 'Unknown error',
+          eyebrow: 'Backend unavailable',
+          retryAction: 'init()'
+        });
+      }
       return;
     }
-  } catch (err) {
-    console.error('[admin] auth check failed:', err);
-    root.innerHTML = `<div class="gate" style="max-width:520px;margin:0 auto;text-align:center;border:1px solid var(--line);border-radius:24px;padding:60px 40px;background:rgba(16,38,31,0.45);">
-      <div class="eyebrow" style="font-size:11px;text-transform:uppercase;letter-spacing:.18em;color:var(--sage);margin-bottom:16px;">Authentication error</div>
-      <h2 style="font:400 clamp(28px,4vw,40px)/1.1 var(--font-display);margin:0 0 16px;color:var(--white);">Authentication failed</h2>
-      <p class="lead" style="margin:16px auto 30px;color:var(--sage);max-width:400px;">${err.message || 'Unknown error'}</p>
-      <button class="btn btn-light" onclick="location.reload()" style="margin-top:24px;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 30px;border-radius:30px;border:1px solid transparent;font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--white);color:var(--forest);">Retry</button>
-      <div style="margin-top:10px"><a class="btn btn-ghost" href="/home.html">Home</a></div>
-    </div>`;
-    return;
-  }
 
-  /* Step 4: Render CRM shell */
-  view = TABS.some(([k]) => k === view) ? view : 'dashboard';
-  root.innerHTML = `<div class="adm-shell">
-    <aside class="adm-side">
-      <div class="adm-brand"><a href="/home.html" aria-label="Astro Vetro — Home">${AV.brand.logo('wordmark', 'desktop')}</a><span>Studio</span></div>
-      <button class="adm-sidebar-toggle" id="admSidebarToggle" aria-label="Toggle sidebar" aria-expanded="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-      </button>
-      <nav id="admTabs" aria-label="Studio sections">${TABS.map(
-        ([k, l]) => `<button class="adm-tab${k === view ? ' active' : ''}" data-view="${k}">${l}</button>`
-      ).join('')}</nav>
-    </aside>
-    <div class="adm-main" id="admPane"></div>
-  </div>`;
-  const pane = AV.qs('#admPane');
-  const shell = AV.qs('.adm-shell');
-  const sidebarToggle = AV.qs('#admSidebarToggle');
-  if (sidebarToggle) {
-    sidebarToggle.addEventListener('click', () => {
-      const isCollapsed = shell.classList.toggle('collapsed');
-      sidebarToggle.setAttribute('aria-expanded', String(!isCollapsed));
+    /* Step 2: Check database readiness */
+    const dbReady = caps.database === true;
+    if (!dbReady) {
+      const dbConfigured = caps.configured === true;
+      if (dbConfigured) {
+        showErrorGate({
+          title: 'Connecting to database…',
+          message: 'The database is still connecting. The admin desk will be available once the connection is established.',
+          eyebrow: 'Database connecting…',
+          retryAction: 'init()'
+        });
+      } else {
+        showErrorGate({
+          title: 'Admin desk unavailable',
+          message: 'The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.',
+          eyebrow: 'Database not configured',
+          showEnvHint: true,
+          retryAction: 'init()'
+        });
+      }
+      return;
+    }
+
+    /* Step 3: Verify authenticated user */
+    let user;
+    try {
+      user = await Promise.race([
+        AV.me(),
+        new Promise((_, reject) => {
+          controller.signal.addEventListener('abort', () => reject(new Error('Initialization timeout')), { once: true });
+        })
+      ]);
+    } catch (err) {
+      if (err.name === 'AbortError' || err.message === 'Initialization timeout') {
+        showErrorGate({
+          title: 'Initialization timeout',
+          message: 'The admin desk took too long to load during authentication.',
+          eyebrow: 'Timeout',
+          retryAction: 'init()'
+        });
+      } else if (err.code === 'UNAUTHORIZED' || err.status === 401) {
+        showErrorGate({
+          title: 'Sign in required',
+          message: 'You need to sign in with an administrator account to access the admin desk.',
+          eyebrow: 'Authentication required',
+          retryAction: 'init()'
+        });
+      } else if (err.status === 403) {
+        showErrorGate({
+          title: 'Access denied',
+          message: 'You need an administrator account to open the admin desk.',
+          eyebrow: 'Restricted',
+          retryAction: 'init()'
+        });
+      } else {
+        showErrorGate({
+          title: 'Authentication failed',
+          message: err.message || 'Unknown error',
+          eyebrow: 'Authentication error',
+          retryAction: 'init()'
+        });
+      }
+      return;
+    }
+
+    if (!user || user.role !== 'admin') {
+      showErrorGate({
+        title: 'This desk is for staff only.',
+        message: 'You need an administrator account to open the admin desk.',
+        eyebrow: 'Restricted',
+        retryAction: 'init()'
+      });
+      return;
+    }
+
+    /* Step 4: Render CRM shell */
+    clearTimeout(initTimeoutId);
+    adminInitInProgress = false;
+
+    view = TABS.some(([k]) => k === view) ? view : 'dashboard';
+    root.innerHTML = `<div class="adm-shell">
+      <aside class="adm-side">
+        <div class="adm-brand"><a href="/home.html" aria-label="Astro Vetro — Home">${AV.brand.logo('wordmark', 'desktop')}</a><span>Studio</span></div>
+        <button class="adm-sidebar-toggle" id="admSidebarToggle" aria-label="Toggle sidebar" aria-expanded="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <nav id="admTabs" aria-label="Studio sections">${TABS.map(
+          ([k, l]) => `<button class="adm-tab${k === view ? ' active' : ''}" data-view="${k}">${l}</button>`
+        ).join('')}</nav>
+      </aside>
+      <div class="adm-main" id="admPane"></div>
+    </div>`;
+    const pane = AV.qs('#admPane');
+    const shell = AV.qs('.adm-shell');
+    const sidebarToggle = AV.qs('#admSidebarToggle');
+    if (sidebarToggle) {
+      sidebarToggle.addEventListener('click', () => {
+        const isCollapsed = shell.classList.toggle('collapsed');
+        sidebarToggle.setAttribute('aria-expanded', String(!isCollapsed));
+      });
+    }
+    AV.qs('#admTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-view]');
+      if (!b) return;
+      view = b.dataset.view;
+      history.replaceState(null, '', `/admin.html?view=${view}`);
+      AV.qsa('.adm-tab').forEach((x) => x.classList.toggle('active', x === b));
+      route(pane);
     });
-  }
-  AV.qs('#admTabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-view]');
-    if (!b) return;
-    view = b.dataset.view;
-    history.replaceState(null, '', `/admin.html?view=${view}`);
-    AV.qsa('.adm-tab').forEach((x) => x.classList.toggle('active', x === b));
     route(pane);
-  });
-  route(pane);
+  } catch (err) {
+    clearTimeout(initTimeoutId);
+    adminInitInProgress = false;
+    if (err.name === 'AbortError' || err.message === 'Initialization timeout') {
+      showErrorGate({
+        title: 'Initialization timeout',
+        message: 'The admin desk took too long to load.',
+        eyebrow: 'Timeout',
+        retryAction: 'init()'
+      });
+    } else {
+      showErrorGate({
+        title: 'Server error',
+        message: err.message || 'An unexpected error occurred.',
+        eyebrow: 'Server error',
+        retryAction: 'init()'
+      });
+    }
+  }
 }
 
 const VIEWS = {
@@ -535,7 +629,10 @@ async function orders(pane) {
         ? `<div class="table-wrap"><table>
           <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th><th>Payment</th><th></th></tr></thead>
           <tbody>${list.map(orderRow).join('')}</tbody></table></div>${pager(meta, 'orders', () => orders(pane))}`
-        : '<div class="empty">No orders yet.</div>`;
+        : `<div class="empty">No orders yet.</div>`
+      }
+
+      `;
 
     pane.querySelector('tbody')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-manage]');

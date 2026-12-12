@@ -57,49 +57,57 @@ window.AV = window.AV || {};
     /* Prevent caching of capability probe responses */
     if (path === '/api/status') init.cache = 'no-cache';
 
-    /* Timeout for requests - prevents hanging on slow/unresponsive backend.
-       Default 10s; can be overridden via opts.timeout.
-       Timeout covers the entire request including response body consumption. */
-    const timeoutMs = opts.timeout ?? 10000;
+    /* Split timeouts: connect (default 3s) + response body (default 7s).
+       Uses single AbortController for both phases. Parses response exactly once. */
+    const connectTimeoutMs = opts.connectTimeout ?? 3000;
+    const responseTimeoutMs = opts.responseTimeout ?? 7000;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const connectTimeoutId = setTimeout(() => controller.abort(), connectTimeoutMs);
     init.signal = controller.signal;
 
     let res;
     let data = null;
+    let responseTimeoutId = null;
     try {
       res = await fetch(path, init);
-      /* Timeout must also cover response body consumption.
-         Wrap json() with the same abort signal. */
+      clearTimeout(connectTimeoutId);
+
+      /* Response body timeout - covers json() parsing.
+         Uses same AbortSignal so abort cleans up both. */
       if (res.ok) {
+        responseTimeoutId = setTimeout(() => controller.abort(), responseTimeoutMs);
         const jsonPromise = res.json();
         const timeoutPromise = new Promise((_, reject) => {
-          const id = setTimeout(() => reject(new Error('Response body timeout')), timeoutMs);
           controller.signal.addEventListener('abort', () => {
-            clearTimeout(id);
-            reject(new Error('Request aborted'));
-          });
+            reject(new Error('Response body timeout'));
+          }, { once: true });
         });
         data = await Promise.race([jsonPromise, timeoutPromise]);
       }
     } catch (e) {
-      clearTimeout(timeoutId);
       if (e.name === 'AbortError') {
-        const err = new Error(`Request timed out after ${timeoutMs}ms`);
-        err.code = 'TIMEOUT';
+        // Determine which timeout fired based on fetch state
+        if (!res) {
+          const err = new Error(`Connection timed out after ${connectTimeoutMs}ms`);
+          err.code = 'TIMEOUT_CONNECT';
+          throw err;
+        }
+        const err = new Error(`Response body timed out after ${responseTimeoutMs}ms`);
+        err.code = 'TIMEOUT_RESPONSE';
         throw err;
       }
       const err = new Error('Could not reach the server. Is it running?');
       err.code = 'NETWORK';
       throw err;
     } finally {
-      clearTimeout(timeoutId);
+      clearTimeout(connectTimeoutId);
+      if (responseTimeoutId) clearTimeout(responseTimeoutId);
     }
 
     if (!res.ok || !data || data.success === false) {
       const errInfo = (data && data.error) || {};
       const e = new Error(errInfo.message || data?.message || `Request failed (${res.status})`);
-      e.code = errInfo.code || 'ERROR';
+      e.code = errInfo.code || (res.status === 401 ? 'UNAUTHORIZED' : 'ERROR');
       e.status = res.status;
       e.details = errInfo.details;
 

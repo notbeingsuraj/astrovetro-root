@@ -19,11 +19,19 @@
    Test mode: set DISABLE_RATE_LIMIT=true to disable all rate limiting
    (for automated testing only — never enable in production).
 
-   This module uses top-level await to initialize the store and limiters.
-   Import it early in server.js to ensure initialization happens at startup.
+   Key change: Redis initialization is NOW ASYNC/NON-BLOCKING.
+   initializeRateLimiters() starts Redis connection in background but does NOT await it.
+   Rate limiters check Redis availability per-request; return 503 if Redis down.
+   Static pages and health endpoints bypass rate limiter entirely.
    ------------------------------------------------------------------------- */
 
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+
+/* Module-level state for async Redis initialization */
+let redisClient = null;
+let redisConnectPromise = null;
+let redisInitError = null;
+let redisInitialized = false;
 
 /* Check if rate limiting should be disabled (test mode only). */
 function isRateLimitDisabled() {
@@ -35,16 +43,11 @@ function createNoOpLimiter() {
   return (_req, _res, next) => next();
 }
 
-/* Create a rate limit store compatible with express-rate-limit.
-   In production with Upstash credentials, uses distributed Redis store via @upstash/ratelimit.
-   In development without credentials, falls back to in-memory store (default).
-   In production, Redis failures are NOT silently ignored — rate limiting fails closed. */
-async function createRateLimitStoreInternal() {
-  // Test mode: disable rate limiting entirely
-  if (isRateLimitDisabled()) {
-    console.log('[rate-limit] DISABLED (test mode)');
-    return undefined;
-  }
+/* Get Redis client, initializing if needed (non-blocking). */
+async function getRedisClient() {
+  if (redisClient) return redisClient;
+  if (redisInitError) throw redisInitError;
+  if (redisConnectPromise) return redisConnectPromise;
 
   const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
   const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -53,78 +56,131 @@ async function createRateLimitStoreInternal() {
   // In production, Redis is required for distributed rate limiting
   if (process.env.NODE_ENV === 'production') {
     if (!redisUrl || !redisToken) {
-      // Allow explicit opt-in for single-instance deployments via ALLOW_IN_MEMORY_RATE_LIMIT=1
-      // BUT NEVER on Vercel — Vercel deployments are inherently multi-instance
       if (process.env.ALLOW_IN_MEMORY_RATE_LIMIT === '1' && !isVercel) {
         console.warn('[rate-limit] ALLOW_IN_MEMORY_RATE_LIMIT=1 set — using in-memory store in production (NOT distributed across instances)');
-        return undefined;
+        redisInitError = new Error('IN_MEMORY_FALLBACK');
+        throw redisInitError;
       }
       if (isVercel && process.env.ALLOW_IN_MEMORY_RATE_LIMIT === '1') {
-        throw new Error('[rate-limit] ALLOW_IN_MEMORY_RATE_LIMIT=1 is not permitted on Vercel. Vercel deployments are multi-instance and require distributed Redis rate limiting.');
+        redisInitError = new Error('[rate-limit] ALLOW_IN_MEMORY_RATE_LIMIT=1 is not permitted on Vercel. Vercel deployments are multi-instance and require distributed Redis rate limiting.');
+        throw redisInitError;
       }
-      throw new Error('[rate-limit] UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set in production for distributed rate limiting. Set ALLOW_IN_MEMORY_RATE_LIMIT=1 to explicitly allow single-instance in-memory fallback (not allowed on Vercel).');
+      redisInitError = new Error('[rate-limit] Redis store initialization failed in production. Rate limiting cannot start without Redis. Set ALLOW_IN_MEMORY_RATE_LIMIT=1 to explicitly allow single-instance in-memory fallback (not recommended for production, not allowed on Vercel).');
+      throw redisInitError;
     }
 
     try {
-      // Dynamic import to avoid bundling issues when not used
       const { Redis } = await import('@upstash/redis');
 
-      const redis = new Redis({
+      redisClient = new Redis({
         url: redisUrl,
         token: redisToken,
       });
 
-      // Test Redis connection with 5-second timeout
-      const pingPromise = redis.ping();
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Redis ping timeout after 5000ms')), 5000)
-      );
-      await Promise.race([pingPromise, timeoutPromise]);
+      // Start connection in background with timeout
+      redisConnectPromise = (async () => {
+        try {
+          const pingPromise = redisClient.ping();
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('Redis ping timeout after 5000ms')), 5000)
+          );
+          await Promise.race([pingPromise, timeoutPromise]);
+          redisInitialized = true;
+          console.log('[rate-limit] Upstash Redis connected successfully');
+        } catch (err) {
+          redisInitError = err;
+          console.error('[rate-limit] Redis connection failed:', err.message);
+          throw err;
+        }
+      })();
 
-      console.log('[rate-limit] Using Upstash Redis distributed store');
-      
-      // Return a proper store object implementing the express-rate-limit store interface
-      // using the Upstash Redis client
-      const store = {
-        type: 'redis',
-        redis,
-        redisUrl,
-        async increment(key, windowMs) {
-          const prefixedKey = `rl:${key}`;
-          const current = await redis.incr(prefixedKey);
-          if (current === 1) {
-            // Set expiry based on the windowMs passed by express-rate-limit
-            const windowSec = Math.ceil((windowMs || 15 * 60 * 1000) / 1000);
-            await redis.expire(prefixedKey, windowSec);
-          }
-          const ttl = await redis.ttl(prefixedKey);
-          const resetTimeMs = Date.now() + (ttl > 0 ? ttl * 1000 : (windowMs || 15 * 60 * 1000));
-          return {
-            totalHits: current,
-            resetTime: new Date(resetTimeMs),
-          };
-        },
-        async decrement(key) {
-          const prefixedKey = `rl:${key}`;
-          const current = await redis.decr(prefixedKey);
-          return { totalHits: Math.max(0, current) };
-        },
-        async resetKey(key) {
-          const prefixedKey = `rl:${key}`;
-          await redis.del(prefixedKey);
-        },
-      };
-      return store;
+      // Return client immediately - connection continues in background
+      return redisClient;
     } catch (err) {
-      // In production, Redis initialization failure is fatal — do NOT fall back to in-memory
-      console.error('[rate-limit] Failed to initialize Upstash Redis store:', err.message);
-      throw new Error('[rate-limit] Redis store initialization failed in production. Rate limiting cannot start without Redis. Set ALLOW_IN_MEMORY_RATE_LIMIT=1 to explicitly allow in-memory fallback (not recommended for production, not allowed on Vercel).');
+      redisInitError = err;
+      throw err;
     }
   }
 
   // Development: use in-memory store (default)
   console.log('[rate-limit] Using in-memory store (development)');
-  return undefined;
+  redisInitError = new Error('IN_MEMORY_FALLBACK');
+  throw redisInitError;
+}
+
+/* Create a rate limit store compatible with express-rate-limit.
+   In production with Upstash credentials, uses distributed Redis store via @upstash/redis.
+   In development without credentials, falls back to in-memory store (default).
+   At runtime, Redis failures are NOT silently ignored — rate limiting fails closed per-request. */
+async function createRateLimitStoreInternal() {
+  // Test mode: disable rate limiting entirely
+  if (isRateLimitDisabled()) {
+    console.log('[rate-limit] DISABLED (test mode)');
+    return { type: 'disabled' };
+  }
+
+  // Try to get Redis client (non-blocking - returns immediately if already connecting)
+  try {
+    await getRedisClient();
+  } catch (err) {
+    if (err.message === 'IN_MEMORY_FALLBACK') {
+      return undefined; // In-memory store
+    }
+    throw err;
+  }
+
+  // Return a proper store object implementing the express-rate-limit store interface
+  // using the Upstash Redis client
+  const store = {
+    type: 'redis',
+    redis: redisClient,
+    async increment(key, windowMs) {
+      if (!redisInitialized || !redisClient) {
+        throw new Error('RATE_LIMITER_UNAVAILABLE');
+      }
+      const prefixedKey = `rl:${key}`;
+      const current = await redisClient.incr(prefixedKey);
+      if (current === 1) {
+        const windowSec = Math.ceil((windowMs || 15 * 60 * 1000) / 1000);
+        await redisClient.expire(prefixedKey, windowSec);
+      }
+      const ttl = await redisClient.ttl(prefixedKey);
+      const resetTimeMs = Date.now() + (ttl > 0 ? ttl * 1000 : (windowMs || 15 * 60 * 1000));
+      return {
+        totalHits: current,
+        resetTime: new Date(resetTimeMs),
+      };
+    },
+    async decrement(key) {
+      if (!redisInitialized || !redisClient) {
+        throw new Error('RATE_LIMITER_UNAVAILABLE');
+      }
+      const prefixedKey = `rl:${key}`;
+      const current = await redisClient.decr(prefixedKey);
+      return { totalHits: Math.max(0, current) };
+    },
+    async resetKey(key) {
+      if (!redisInitialized || !redisClient) {
+        throw new Error('RATE_LIMITER_UNAVAILABLE');
+      }
+      const prefixedKey = `rl:${key}`;
+      await redisClient.del(prefixedKey);
+    },
+  };
+  return store;
+}
+
+/* Get current rate limiter status for health checks. */
+export function getRateLimiterStatus() {
+  return {
+    redis: {
+      connected: redisInitialized,
+      initializing: !!redisConnectPromise && !redisInitialized,
+      error: redisInitError?.message || null,
+      url: process.env.UPSTASH_REDIS_REST_URL ? 'configured' : 'not configured',
+    },
+    initialized: redisInitialized || redisInitError !== null,
+  };
 }
 
 /* Wrap a Redis store with fail-closed behavior for production.
@@ -288,9 +344,10 @@ export function getWriteLimiter() {
 }
 
 /* Initialize all limiters and store them for synchronous access.
-   Call this once at server startup. */
+   This NOW starts Redis connection in background but does NOT await it.
+   Returns immediately after starting background init. */
 export async function initializeRateLimiters() {
-  // Check production overrides
+  // Check production overrides (these are checked at init time)
   if (process.env.NODE_ENV === 'production') {
     if (process.env.DISABLE_RATE_LIMIT === 'true') {
       throw new Error('[rate-limit] DISABLE_RATE_LIMIT=true is not allowed in production');
@@ -304,10 +361,18 @@ export async function initializeRateLimiters() {
     }
   }
 
+  // Start background Redis initialization (non-blocking)
+  getRedisClient().catch((err) => {
+    if (err.message !== 'IN_MEMORY_FALLBACK') {
+      console.error('[rate-limit] Background Redis init failed:', err.message);
+    }
+  });
+
+  // Create limiters with the store promise (they will await internally when first used)
   _authLimiter = await createRateLimiter(limiterConfigs.authLimiter);
   _signupLimiter = await createRateLimiter(limiterConfigs.signupLimiter);
   _checkoutLimiter = await createRateLimiter(limiterConfigs.checkoutLimiter);
   _writeLimiter = await createRateLimiter(limiterConfigs.writeLimiter);
-  console.log('[rate-limit] All limiters initialized');
+  console.log('[rate-limit] All limiters initialized (Redis connecting in background)');
   return { authLimiter: _authLimiter, signupLimiter: _signupLimiter, checkoutLimiter: _checkoutLimiter, writeLimiter: _writeLimiter };
 }

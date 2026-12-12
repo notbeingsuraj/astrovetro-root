@@ -9,9 +9,10 @@ import { createProxyMiddleware } from 'http-proxy-middleware';
 import { connectDB, isConnected, disconnectDB, dbReady, ensureConnected, isShuttingDown, setShuttingDown } from './src/db/connect.js';
 import { seedIfEmpty } from './src/db/seed.js';
 import { setStorageAdapter, getAvailableAdapters, getStorageAdapter, checkStorageHealth } from './src/utils/storage.js';
-import { initializeRateLimiters } from './src/middleware/rateLimitStore.js';
+import { initializeRateLimiters, getRateLimiterStatus } from './src/middleware/rateLimitStore.js';
 import { requestDrainMiddleware, startDrain, getDrainState, waitForDrain } from './src/middleware/requestDrain.js';
 import { auditLogMiddleware } from './src/middleware/auditLog.js';
+import { registerHealthEndpoints, statusHandler } from './src/middleware/healthEndpoints.js';
 import contactRoutes from './src/routes/contact.js';
 import newsletterRoutes from './src/routes/newsletter.js';
 
@@ -26,14 +27,20 @@ const PORT = Number(process.env.PORT || 5173);
 // Track active sockets for explicit force-close (Node 18.13.0+)
 const activeSockets = new Set();
 
-/* Initialize distributed rate limiters before loading routes.
-   This must happen before any route imports validate.js.
-   If initialization fails (e.g., Redis unavailable in production), exit immediately. */
+/* Initialize distributed rate limiters.
+   This NOW starts Redis connection in background but does NOT await it.
+   Returns immediately after starting background init.
+   Static pages and health endpoints bypass rate limiter entirely. */
 try {
   await initializeRateLimiters();
+  console.log('[startup] Rate limiters initialized (Redis connecting in background)');
 } catch (err) {
-  console.error('[startup] Rate limiter initialization failed:', err.message);
-  process.exit(1);
+  // Only exit in production if Redis is completely unconfigured
+  if (process.env.NODE_ENV === 'production' && !err.message.includes('IN_MEMORY_FALLBACK')) {
+    console.error('[startup] Rate limiter initialization failed:', err.message);
+    process.exit(1);
+  }
+  console.warn('[startup] Rate limiter init warning (non-fatal):', err.message);
 }
 
 /* Import API modules AFTER rate limiters are initialized using dynamic imports. */
@@ -81,7 +88,10 @@ console.log(`[storage] adapter set to: ${storageAdapter}`);
    A failed connection resolves to the static provider rather than rejecting, so
    a database outage degrades the site to catalogue-only instead of taking it
    offline. The reason is logged either way — a fallback that is silent is
-   indistinguishable from a working database. */
+   indistinguishable from a working database.
+
+   IMPORTANT: apiPlan.ready is ONLY awaited by database-dependent routes.
+   Static pages and /api/status, /health/* are served immediately without waiting. */
 const apiPlan = (() => {
   if (apiDisabled) return { kind: 'disabled' };
   if (API_TARGET) return { kind: 'proxy' };
@@ -103,7 +113,7 @@ const apiPlan = (() => {
         console.error('[api] MongoDB unreachable - falling back to the static catalogue');
         return staticApi;
       }
-      await seedIfEmpty({ quiet: true });
+      // seedIfEmpty() REMOVED from startup path — run explicitly via `npm run seed` at deploy time
       console.log('[api] MongoDB connected - accounts, cart, wishlist, addresses, orders and tracking are live');
       return commerceApi;
     } catch (err) {
@@ -214,64 +224,12 @@ app.use('/api', cors({
 }));
 console.log(`[cors] enabled for ${corsOrigins.join(', ')}`);
 
-/* ── /api/status — independent of database readiness ──────────────────────
-   Registered FIRST so it never waits for database connection. Returns the
-   actual current Mongoose readyState and configured/writable flags. */
-const statusRouter = express.Router();
-statusRouter.get('/', async (_req, res) => {
-  const readyState = mongoose.connection.readyState;
-  let dbStatus;
-  switch (readyState) {
-    case 0: dbStatus = 'disconnected'; break;
-    case 1: dbStatus = 'connected'; break;
-    case 2: dbStatus = 'connecting'; break;
-    case 3: dbStatus = 'disconnecting'; break;
-    default: dbStatus = 'unknown';
-  }
-
-  const dbConfigured = env.databaseConfigured;
-  const dbConnected = mongoose.connection.readyState === 1;
-  const storageHealth = await checkStorageHealth();
-
-  const providerName = apiPlan.kind === 'proxy' ? 'proxy'
-    : apiPlan.kind === 'static' ? 'static'
-    : dbConnected ? 'database' : 'unavailable';
-
-  res.json({
-    success: true,
-    data: {
-      provider: providerName,
-      database: dbConnected,
-      databaseState: dbStatus,
-      configured: dbConfigured,
-      connected: dbConnected,
-      writable: dbConnected,
-      paymentsLive: env.paymentLive,
-      note: dbConnected
-        ? 'Commerce is live: accounts, saved addresses, cart, wishlist, orders and tracking are all persistent.'
-        : dbConfigured
-          ? 'Database connecting... Orders, bookings, accounts, contact and newsletter will be available once connected.'
-          : 'Catalogue browsing only. Orders, bookings, accounts, contact and newsletter are unavailable until a database is configured.',
-      storage: {
-        provider: storageHealth.provider,
-        configured: storageHealth.configured,
-        available: storageHealth.available,
-      },
-    },
-    meta: {
-      provider: providerName,
-      database: dbConnected,
-      databaseState: dbStatus,
-      configured: dbConfigured,
-      connected: dbConnected,
-      writable: dbConnected,
-      paymentsLive: env.paymentLive,
-      storage: storageHealth.provider,
-    },
-  });
-});
-
-app.use('/api/status', statusRouter);
+/* ── Health endpoints — registered FIRST so they never wait for database ─────
+   /health/live   → returns 200 immediately (process alive, no deps checked)
+   /health/ready  → checks DB readyState and Redis; returns 503 if not ready
+   /api/status    → detailed status, independent of DB init, reports actual state */
+registerHealthEndpoints(app);
+app.get('/api/status', statusHandler);
 
 /* Database connection readiness middleware.
    Runs before any database-backed routes to ensure the connection is ready.

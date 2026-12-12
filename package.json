@@ -14,7 +14,8 @@
     "migrate:catalogue": "node scripts/migrate-catalogue.mjs",
     "migrate:users": "node scripts/migrate-users.mjs",
     "backup:db": "node scripts/backup-db.mjs",
-    "backup:media": "node scripts/backup-media.mjs"
+    "backup:media": "node scripts/backup-media.mjs",
+    "seed": "node -e \"import('./src/db/seed.js').then(m => m.seedIfEmpty({quiet:false}))\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.450.0",
