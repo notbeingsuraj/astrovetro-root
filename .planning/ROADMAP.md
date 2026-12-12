@@ -207,6 +207,17 @@ Plans:
 
 - [ ] TBD (run /gsd-plan-phase 10 to break down)
 
+### Phase 11: Fix Admin CRM Permanent Database Connecting Screen
+
+**Goal:** [To be planned]
+**Requirements**: TBD
+**Depends on:** Phase 10
+**Plans:** 0 plans
+
+Plans:
+
+- [ ] TBD (run /gsd-plan-phase 11 to break down)
+
 ---
 
 *Canonical ROADMAP.md — adapted from reference for astrovetro-root architecture*

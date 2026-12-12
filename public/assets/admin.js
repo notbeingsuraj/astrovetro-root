@@ -320,25 +320,78 @@ async function init() {
       return;
     }
 
-    /* Step 2: Check database readiness */
-    const dbReady = caps.database === true;
-    if (!dbReady) {
-      const dbConfigured = caps.configured === true;
-      if (dbConfigured) {
-        showErrorGate({
-          title: 'Connecting to database…',
-          message: 'The database is still connecting. The admin desk will be available once the connection is established.',
-          eyebrow: 'Database connecting…',
-          retryAction: 'init()'
-        });
-      } else {
-        showErrorGate({
-          title: 'Admin desk unavailable',
-          message: 'The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.',
-          eyebrow: 'Database not configured',
-          showEnvHint: true,
-          retryAction: 'init()'
-        });
+    /* Step 2: Check database readiness using databaseState for accurate mapping */
+    const dbState = caps.databaseState || 'unknown';
+    const dbConfigured = caps.configured === true;
+    const dbConnected = caps.database === true;
+
+    if (!dbConnected) {
+      switch (dbState) {
+        case 'connecting': {
+          showErrorGate({
+            title: 'Connecting to database…',
+            message: 'The database is still connecting. The admin desk will be available once the connection is established.',
+            eyebrow: 'Database connecting…',
+            retryAction: 'init()'
+          });
+          break;
+        }
+        case 'disconnected': {
+          if (dbConfigured) {
+            showErrorGate({
+              title: 'Database unavailable',
+              message: 'The database is currently disconnected. The admin desk will be available once the connection is re-established.',
+              eyebrow: 'Database disconnected',
+              retryAction: 'init()'
+            });
+          } else {
+            showErrorGate({
+              title: 'Database not configured',
+              message: 'The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.',
+              eyebrow: 'Database not configured',
+              showEnvHint: true,
+              retryAction: 'init()'
+            });
+          }
+          break;
+        }
+        case 'connection_failed': {
+          showErrorGate({
+            title: 'Database connection failed',
+            message: 'The database connection has failed. Please check the database configuration and try again.',
+            eyebrow: 'Connection failed',
+            retryAction: 'init()'
+          });
+          break;
+        }
+        case 'unknown': {
+          showErrorGate({
+            title: 'Database status unknown',
+            message: 'Unable to determine database state. Please try again.',
+            eyebrow: 'Unknown state',
+            retryAction: 'init()'
+          });
+          break;
+        }
+        default: {
+          // Fallback for any unrecognized state
+          if (dbConfigured) {
+            showErrorGate({
+              title: 'Database unavailable',
+              message: 'The database is not connected. The admin desk will be available once the connection is established.',
+              eyebrow: 'Database unavailable',
+              retryAction: 'init()'
+            });
+          } else {
+            showErrorGate({
+              title: 'Database not configured',
+              message: 'The admin desk requires a database connection to function. Please ensure DATABASE_URL is configured and the database is accessible.',
+              eyebrow: 'Database not configured',
+              showEnvHint: true,
+              retryAction: 'init()'
+            });
+          }
+        }
       }
       return;
     }

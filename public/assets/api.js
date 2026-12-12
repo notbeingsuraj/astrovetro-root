@@ -170,10 +170,14 @@ window.AV = window.AV || {};
   AV.capabilities = function () {
     return request('GET', '/api/status')
       .then((env) => {
-        return Object.assign({ reachable: true, database: false, writable: false, paymentsLive: false }, env && env.data);
+        const data = env && env.data;
+        return Object.assign(
+          { reachable: true, database: false, databaseState: 'unknown', writable: false, paymentsLive: false },
+          data
+        );
       })
       .catch(() => {
-        return { reachable: false, provider: 'unknown', database: null, writable: false, paymentsLive: false };
+        return { reachable: false, provider: 'unknown', database: null, databaseState: 'unknown', writable: false, paymentsLive: false };
       });
   };
 
