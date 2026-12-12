@@ -103,8 +103,15 @@ export async function statusHandler(_req, res) {
     default: dbStatus = 'unknown';
   }
 
+  // Check if we have a connection failure (configured but not connected and not connecting)
   const dbConfigured = !!(process.env.DATABASE_URL || process.env.MONGODB_URI);
   const dbConnected = mongoose.connection.readyState === 1;
+  
+  // If DB is configured but not connected and not connecting, it's a failure state
+  if (dbConfigured && !dbConnected && readyState !== 2) {
+    dbStatus = 'connection_failed';
+  }
+
   const storageHealth = await checkStorageHealth();
   const rateLimiterStatus = getRateLimiterStatus();
 

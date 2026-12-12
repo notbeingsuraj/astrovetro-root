@@ -110,7 +110,7 @@ function backoffWithJitter(baseMs, maxMs, attempt) {
 /* Acquire connection lock to prevent concurrent connection attempts.
    Returns a release function that must be called when done.
    Includes timeout to prevent deadlock. */
-async function acquireConnectionLock(timeoutMs = 30000) {
+async function acquireConnectionLock(timeoutMs = 5000) {
   let resolveLock;
   let rejectLock;
   const lockPromise = new Promise((resolve, reject) => {
@@ -144,7 +144,7 @@ async function acquireConnectionLock(timeoutMs = 30000) {
 /* Circuit breaker check */
 function isCircuitOpen() {
   if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
-    const timeSinceLastFailure = Date.now() - (lastSuccessfulConnection || 0);
+    const timeSinceLastFailure = Date.now() - (lastDisconnection || lastSuccessfulConnection || 0);
     if (timeSinceLastFailure > CIRCUIT_BREAKER_RESET_MS) {
       // Reset circuit breaker after timeout
       consecutiveFailures = 0;
@@ -199,13 +199,13 @@ async function attemptConnection(operationId, retryIndex) {
   }
 
   const connectionOptions = {
-    serverSelectionTimeoutMS: 30000,
+    serverSelectionTimeoutMS: 5000,
     maxPoolSize: 10,
     minPoolSize: 1,
     maxIdleTimeMS: 600000,
-    connectTimeoutMS: 30000,
-    socketTimeoutMS: 60000,
-    heartbeatFrequencyMS: 10000,
+    connectTimeoutMS: 5000,
+    socketTimeoutMS: 10000,
+    heartbeatFrequencyMS: 5000,
     retryWrites: true,
     retryReads: true,
     tls: useTLS,
@@ -500,11 +500,18 @@ function setupConnectionEventListeners() {
     }
     // Trigger immediate reconnection attempt in background
     // This is the ONLY place that should trigger background reconnection
-    if (!isShuttingDown && !connectionPromise) {
-      // Fire-and-forget reconnection attempt
-      setImmediate(() => {
-        if (!isReady() && !connectionPromise) {
-          connectDB().catch(() => {}); // Fire and forget
+    // Use a flag to prevent overlapping reconnection attempts
+    if (!isShuttingDown && !connectionPromise && !global.__mongoReconnecting) {
+      global.__mongoReconnecting = true;
+      setImmediate(async () => {
+        try {
+          if (!isReady() && !connectionPromise) {
+            await connectDB();
+          }
+        } catch {
+          // Reconnection failed, will retry on next disconnect
+        } finally {
+          global.__mongoReconnecting = false;
         }
       });
     }
@@ -516,6 +523,8 @@ function setupConnectionEventListeners() {
       errorMessage: err.message?.split('?')[0],
       readyState: mongoose.connection.readyState,
     });
+    // Do NOT clear connection promise on error - let retry logic handle it
+    // The error event fires for transient issues that may resolve
   });
 
   conn.on('reconnected', () => {

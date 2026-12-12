@@ -78,6 +78,7 @@ async function getRedisClient() {
       });
 
       // Start connection in background with timeout
+      // CRITICAL: Attach catch handler immediately to prevent unhandled rejections
       redisConnectPromise = (async () => {
         try {
           const pingPromise = redisClient.ping();
@@ -89,10 +90,18 @@ async function getRedisClient() {
           console.log('[rate-limit] Upstash Redis connected successfully');
         } catch (err) {
           redisInitError = err;
+          redisInitialized = false;
           console.error('[rate-limit] Redis connection failed:', err.message);
-          throw err;
+          // Don't re-throw - the error is stored in redisInitError for callers to check
         }
       })();
+
+      // CRITICAL: Attach catch handler immediately to prevent unhandled rejection
+      // This handles the case where the async function throws synchronously
+      redisConnectPromise.catch(() => {
+        // Error already logged and stored in redisInitError
+        // This prevents unhandled rejection warnings
+      });
 
       // Return client immediately - connection continues in background
       return redisClient;
@@ -362,8 +371,10 @@ export async function initializeRateLimiters() {
   }
 
   // Start background Redis initialization (non-blocking)
+  // The getRedisClient() promise already has a catch handler attached
+  // to prevent unhandled rejections
   getRedisClient().catch((err) => {
-    if (err.message !== 'IN_MEMORY_FALLBACK') {
+    if (err && err.message !== 'IN_MEMORY_FALLBACK') {
       console.error('[rate-limit] Background Redis init failed:', err.message);
     }
   });
